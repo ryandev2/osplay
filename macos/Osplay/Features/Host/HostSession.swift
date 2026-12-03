@@ -11,6 +11,9 @@ protocol HostCoreSession: AnyObject, Sendable {
     func answerRoleSwap(_ answer: RoleSwapAnswer) throws(CoreError)
     func setMouseControl(_ enabled: Bool, allowsBuiltInDisplay: Bool) throws(CoreError)
     var usesLocalMouseCursor: Bool { get }
+    var usesMouseCursorShapes: Bool { get }
+    func push(_ shape: CursorShape) throws(CoreError)
+    func push(_ position: CursorPosition) throws(CoreError)
     var supportsBuiltInMouseTarget: Bool { get }
     func setMouseTargetVisibleBottom(streamID: UInt8, y: UInt16) throws(CoreError)
     func leaveBuiltInMouseTarget() throws(CoreError)
@@ -106,6 +109,11 @@ actor HostSession {
     private var mouseTargets: [UInt8: MouseInputTarget] = [:]
     private var builtInMouseTarget: MouseInputTarget?
     private var captureUsesWindowsCursor = false
+    private var cursorUpdates: Task<Void, Never>?
+    private var lastCursorImage: SystemCursorImage?
+    private var cursorShapeID: UInt32 = 0
+    private var lastCursorSend: UInt64?
+    private var cursorResendInterval: UInt64 = 0
     /// Taken from `budget` for this viewer; given back as its displays go.
     private var heldDisplays = 0
     private var failure: HostSessionError?
@@ -170,13 +178,7 @@ actor HostSession {
             case .mouseControlChanged(let enabled):
                 if !enabled { builtInMouseTarget = nil }
                 eventSink.yield(.mouseControlChanged(enabled))
-                let useWindowsCursor = enabled && core.usesLocalMouseCursor
-                if captureUsesWindowsCursor != useWindowsCursor {
-                    captureUsesWindowsCursor = useWindowsCursor
-                    for pipeline in pipelines.values {
-                        await pipeline.setCursorVisible(!useWindowsCursor)
-                    }
-                }
+                await updateCursorCapture(enabled && core.usesLocalMouseCursor)
             case .mouseEvent(let mouse):
                 if mouse.streamID == CoreSession.builtInMouseTarget {
                     handleBuiltInMouse(mouse)
@@ -297,6 +299,66 @@ actor HostSession {
         }
         try core.setMouseControl(enabled, allowsBuiltInDisplay: target != nil)
         builtInMouseTarget = target
+    }
+
+    private func updateCursorCapture(_ useWindowsCursor: Bool) async {
+        guard captureUsesWindowsCursor != useWindowsCursor else { return }
+        cursorUpdates?.cancel()
+        cursorUpdates = nil
+        captureUsesWindowsCursor = useWindowsCursor
+        let livePipelines = Array(pipelines.values)
+        var updatedAll = true
+        for pipeline in livePipelines {
+            if !(await pipeline.setCursorVisible(!useWindowsCursor)) { updatedAll = false }
+        }
+        guard useWindowsCursor, core.usesMouseCursorShapes else { return }
+        if !updatedAll {
+            // The new viewer waits for cursor metadata. Keep the captured Mac cursor as the
+            // fallback if ScreenCaptureKit cannot disable it on all displays.
+            for pipeline in livePipelines { _ = await pipeline.setCursorVisible(true) }
+            return
+        }
+
+        lastCursorImage = nil
+        lastCursorSend = nil
+        cursorUpdates = Task { [weak self] in
+            // Let the first clean frames from the updated capture reach Windows before showing
+            // the native pointer over the previously presented frame.
+            do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
+            while !Task.isCancelled {
+                guard await self?.publishCursorImage() == true else { return }
+                do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
+            }
+        }
+    }
+
+    private func publishCursorImage() async -> Bool {
+        guard captureUsesWindowsCursor, let streamID = mouseTargets.keys.min() else { return false }
+        let bounds = mouseTargets.values.map { CGDisplayBounds($0.displayID) }
+        let image = await SystemCursorImage.sample(in: bounds)
+        guard !Task.isCancelled, captureUsesWindowsCursor, mouseTargets[streamID] != nil else { return false }
+        let now = CoreClock.microseconds
+        let changed = lastCursorSend == nil || image != lastCursorImage
+        if changed {
+            cursorShapeID &+= 1
+            if cursorShapeID == 0 { cursorShapeID = 1 }
+        } else if let lastCursorSend, now - lastCursorSend < cursorResendInterval {
+            return true
+        }
+        do throws(CoreError) {
+            if let image { try core.push(image.shape(streamID: streamID, id: cursorShapeID)) }
+            try core.push(
+                CursorPosition(
+                    streamID: streamID, isVisible: image != nil, shapeID: cursorShapeID, x: 0, y: 0,
+                    captureTimeMicroseconds: now))
+            lastCursorImage = image
+            lastCursorSend = now
+            // Retry lost shape fragments promptly once, then keep updates infrequent while idle.
+            cursorResendInterval = changed ? 120_000 : 3_000_000
+        } catch {
+            return false
+        }
+        return true
     }
 
     private func handleBuiltInMouse(_ mouse: ViewerMouseEvent) {
@@ -448,6 +510,8 @@ actor HostSession {
     }
 
     private func stopStreams() async {
+        cursorUpdates?.cancel()
+        cursorUpdates = nil
         let running = pipelines.keys.sorted().compactMap { pipelines[$0] }
         pipelines.removeAll()
         mouseTargets.removeAll()

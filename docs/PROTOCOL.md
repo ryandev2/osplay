@@ -372,6 +372,14 @@ mouse control. A viewer can then place the built-in-display handoff edge above a
 bottom strip while keeping its absolute coordinate mapping based on the full displayed frame.
 This message requires the negotiated built-in capability and grants no input authority.
 
+When the Windows viewer uses a local pointer for an active mouse grant, a host with
+`sends a cursor stream` and a viewer with `renders a cursor stream` can also negotiate its
+appearance. The Mac omits the pointer from the captured picture and sends CursorShape and
+CursorPosition over one active stream. In this mode Windows uses the bitmap, hotspot and visibility
+for its local hardware pointer. Its hotspot coordinates come from the local mouse. A viewer waits
+for the initial cursor metadata before displaying a local pointer. A host without cursor-shape
+support keeps the legacy local-arrow behavior.
+
 ## Media channel (UDP)
 
 A datagram is at most **1200 bytes**. It consists of a header that travels in clear (it is the

@@ -985,7 +985,18 @@ std::uint8_t SessionEngine::negotiated_mouse_capabilities() const {
     if (!supports_mouse_control()) {
         return 0;
     }
-    return announced_capabilities().flags & peer_capabilities_.flags & kMouseHandoffCapabilities;
+    const auto local = announced_capabilities().flags;
+    const auto remote = peer_capabilities_.flags;
+    auto negotiated = static_cast<std::uint8_t>(local & remote & kMouseHandoffCapabilities);
+    const bool host = config_.role == protocol::Role::Host;
+    const auto sender = host ? local : remote;
+    const auto receiver = host ? remote : local;
+    if ((negotiated & protocol::kCapabilityLocalMouseCursor) != 0 &&
+        (sender & protocol::kCapabilitySendsCursor) != 0 &&
+        (receiver & protocol::kCapabilityRendersCursor) != 0) {
+        negotiated |= protocol::kCapabilitySendsCursor;
+    }
+    return negotiated;
 }
 
 bool SessionEngine::supports_builtin_mouse_target() const {

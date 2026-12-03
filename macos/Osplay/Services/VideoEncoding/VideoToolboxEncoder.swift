@@ -19,7 +19,7 @@ final class VideoToolboxEncoder: VideoEncoding, @unchecked Sendable {
 
     init(_ configuration: EncoderConfiguration, output: @escaping EncoderOutput) throws(VideoEncoderError) {
         self.output = output
-        cadence = CongestionFrameCadence(frameRate: configuration.frameRate, bitrateKbps: configuration.bitrateKbps)
+        cadence = CongestionFrameCadence(configuration: configuration)
         (session, usesLowLatencyRateControl) = try Self.makeSession(configuration)
         try Self.configure(session, configuration, lowLatency: usesLowLatencyRateControl)
         let status = VTCompressionSessionPrepareToEncodeFrames(session)
@@ -264,24 +264,29 @@ struct VideoToolboxEncoderFactory: VideoEncoderMaking {
     }
 }
 
-/// Preserves more bits per changed frame when loss feedback cuts the bitrate substantially.
-/// The negotiated refresh rate stays intact; this only skips some inputs before compression.
+/// Trades some per-frame quality for motion when the link reduces the bitrate. Once the budget
+/// falls below the Balanced preset's bits per frame, thin the changing frames before compression.
 struct CongestionFrameCadence {
     private let frameRate: Double
     private let bitrateKbps: Int
+    private let balancedKbitsPerFrame: Double
     private var targetRate: Double
     private var nextFrame: Double?
 
-    init(frameRate: Double, bitrateKbps: Int) {
-        self.frameRate = frameRate
-        self.bitrateKbps = bitrateKbps
+    init(configuration: EncoderConfiguration) {
+        frameRate = configuration.frameRate
+        bitrateKbps = configuration.bitrateKbps
         targetRate = frameRate
+        balancedKbitsPerFrame =
+            Double(configuration.width) * Double(configuration.height) * Tunables.Encoding.balancedBitsPerPixel
+            / 1000
     }
 
     @discardableResult
     mutating func update(bitrateKbps: Int) -> Double {
         let fraction = Double(bitrateKbps) / Double(max(1, self.bitrateKbps))
-        targetRate = fraction >= 0.85 ? frameRate : max(min(30, frameRate), frameRate * fraction)
+        let balancedRate = Double(bitrateKbps) / balancedKbitsPerFrame
+        targetRate = fraction >= 0.85 ? frameRate : min(frameRate, max(30, balancedRate))
         if targetRate == frameRate { nextFrame = nil }
         return targetRate
     }

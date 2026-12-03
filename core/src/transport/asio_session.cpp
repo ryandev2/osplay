@@ -596,6 +596,10 @@ public:
         return (mouse_capabilities_.load() & protocol::kCapabilityLocalMouseCursor) != 0;
     }
 
+    [[nodiscard]] bool uses_mouse_cursor_shapes() const {
+        return (mouse_capabilities_.load() & protocol::kCapabilitySendsCursor) != 0;
+    }
+
     [[nodiscard]] bool supports_builtin_mouse_target() const {
         constexpr std::uint8_t required =
             protocol::kCapabilityLocalMouseCursor | protocol::kCapabilityBuiltinMouseTarget;
@@ -1291,6 +1295,10 @@ Status<Error> AsioSession::leave_builtin_mouse_target() {
 
 bool AsioSession::uses_local_mouse_cursor() const {
     return impl_->uses_local_mouse_cursor();
+}
+
+bool AsioSession::uses_mouse_cursor_shapes() const {
+    return impl_->uses_mouse_cursor_shapes();
 }
 
 bool AsioSession::supports_builtin_mouse_target() const {

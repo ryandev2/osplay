@@ -18,6 +18,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <thread>
 #include <unordered_map>
@@ -62,8 +63,10 @@ public:
 
     /// A remote grant may arrive on the session's I/O thread.
     void set_mouse_control(bool enabled, bool local_cursor = false, bool builtin_target = false,
-                           const MouseBottoms& bottom = {});
+                           const MouseBottoms& bottom = {}, bool remote_cursor_shapes = false);
     void leave_builtin_from_mac();
+    void set_remote_cursor_shape(const osplay_cursor_shape& shape);
+    void set_remote_cursor_position(const osplay_cursor_position& position);
 
 private:
     static LRESULT CALLBACK window_procedure(HWND window, UINT message, WPARAM wparam,
@@ -84,7 +87,16 @@ private:
     void flush_motion();
     void release_mouse();
     void update_cursor();
+    void post_cursor_update();
+    void apply_cursor_updates();
+    void refresh_cursor_epoch();
+    void replace_remote_cursor(HCURSOR cursor);
     void invoke(const std::function<void()>& task);
+
+    struct RemoteCursorShape {
+        std::uint32_t id;
+        CursorImage image;
+    };
 
     Callbacks callbacks_;
     HWND control_window_ = nullptr; // hidden; receives the hotkey, display changes and tasks
@@ -93,6 +105,19 @@ private:
     std::atomic<bool> local_cursor_{false};
     std::atomic<bool> builtin_target_{false};
     std::array<std::atomic<std::uint16_t>, OSPLAY_MAX_STREAMS> visible_bottom_{};
+    // The core posts only the newest cursor metadata; the UI thread alone owns HCURSORs.
+    std::mutex cursor_inbox_mutex_;
+    bool accepts_remote_cursor_ = false;
+    bool cursor_update_posted_ = false;
+    std::atomic<bool> remote_cursor_shapes_{false};
+    std::atomic<std::uint32_t> cursor_epoch_{0};
+    std::optional<RemoteCursorShape> pending_cursor_shape_;
+    std::optional<osplay_cursor_position> pending_cursor_position_;
+    std::uint32_t applied_cursor_epoch_ = 0;
+    std::optional<RemoteCursorShape> unconfirmed_cursor_shape_;
+    std::optional<std::uint32_t> remote_cursor_shape_id_;
+    std::optional<osplay_cursor_position> remote_cursor_position_;
+    HCURSOR remote_cursor_ = nullptr;
     // Viewer windows, button state and pending motion belong to the presentation thread.
     std::unordered_map<HWND, std::uint8_t> viewer_windows_;
     std::optional<osplay_mouse_event> pointer_;

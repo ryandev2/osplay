@@ -38,6 +38,9 @@ final class FakeHostCore: HostCoreSession, @unchecked Sendable {
     func setMouseControl(_ enabled: Bool, allowsBuiltInDisplay: Bool) throws(CoreError) {}
     let usesLocalMouseCursor: Bool
     var supportsBuiltInMouseTarget: Bool { false }
+    var usesMouseCursorShapes: Bool { false }
+    func push(_ shape: CursorShape) throws(CoreError) {}
+    func push(_ position: CursorPosition) throws(CoreError) {}
     func setMouseTargetVisibleBottom(streamID: UInt8, y: UInt16) throws(CoreError) {}
     func leaveBuiltInMouseTarget() throws(CoreError) {}
 
@@ -138,7 +141,10 @@ final class FakeCapture: ScreenCapturing, @unchecked Sendable {
     private var cursorUpdates: [Bool] = []
 
     var cursorVisibilityUpdates: [Bool] { lock.withLock { cursorUpdates } }
-    func setCursorVisible(_ visible: Bool) async { lock.withLock { cursorUpdates.append(visible) } }
+    func setCursorVisible(_ visible: Bool) async -> Bool {
+        lock.withLock { cursorUpdates.append(visible) }
+        return true
+    }
 
     init(_ configuration: CaptureConfiguration, queue: DispatchQueue, output: @escaping CaptureOutput) {
         self.configuration = configuration

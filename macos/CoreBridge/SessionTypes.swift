@@ -132,15 +132,18 @@ public struct SessionCapabilities: Sendable, Equatable {
     public let maximumRefreshHz: Int
     /// A viewer that plays the host's sound (protocol 1.3; the core tells only peers that know it).
     public let playsAudio: Bool
+    public let rendersCursor: Bool
 
     public init(
-        maximumStreams: Int, maximumWidth: Int, maximumHeight: Int, maximumRefreshHz: Int, playsAudio: Bool = false
+        maximumStreams: Int, maximumWidth: Int, maximumHeight: Int, maximumRefreshHz: Int, playsAudio: Bool = false,
+        rendersCursor: Bool = false
     ) {
         self.maximumStreams = maximumStreams
         self.maximumWidth = maximumWidth
         self.maximumHeight = maximumHeight
         self.maximumRefreshHz = maximumRefreshHz
         self.playsAudio = playsAudio
+        self.rendersCursor = rendersCursor
     }
 
     /// A peer that sent no limits (the protocol's 0 means none).
@@ -161,13 +164,17 @@ public struct SessionCapabilities: Sendable, Equatable {
         self.init(
             maximumStreams: Int(raw.max_streams), maximumWidth: Int(raw.max_width),
             maximumHeight: Int(raw.max_height), maximumRefreshHz: Int(raw.max_refresh_hz),
-            playsAudio: raw.flags & UInt8(OSPLAY_CAPABILITY_PLAYS_AUDIO) != 0)
+            playsAudio: raw.flags & UInt8(OSPLAY_CAPABILITY_PLAYS_AUDIO) != 0,
+            rendersCursor: raw.flags & UInt8(OSPLAY_CAPABILITY_RENDERS_CURSOR) != 0)
     }
 
     var raw: osplay_capabilities {
         var flags = playsAudio ? UInt8(OSPLAY_CAPABILITY_PLAYS_AUDIO) : 0
+        if rendersCursor { flags |= UInt8(OSPLAY_CAPABILITY_RENDERS_CURSOR) }
         #if os(macOS)
-            flags |= UInt8(OSPLAY_CAPABILITY_LOCAL_MOUSE_CURSOR | OSPLAY_CAPABILITY_BUILTIN_MOUSE_TARGET)
+            flags |= UInt8(
+                OSPLAY_CAPABILITY_LOCAL_MOUSE_CURSOR | OSPLAY_CAPABILITY_BUILTIN_MOUSE_TARGET
+                    | OSPLAY_CAPABILITY_SENDS_CURSOR)
         #endif
         return osplay_capabilities(
             codecs: OSPLAY_CODEC_H264_ANNEX_B, max_streams: UInt8(clamping: maximumStreams), flags: flags,

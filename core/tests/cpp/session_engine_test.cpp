@@ -1116,6 +1116,34 @@ TEST(SessionEngine, LocalPointerCanBeNegotiatedOnItsOwn) {
     EXPECT_EQ(grant.error(), Error::UnsupportedVersion);
 }
 
+TEST(SessionEngine, LocalCursorShapesRequireHostSendAndViewerRender) {
+    constexpr auto local_cursor =
+        protocol::kCapabilityMouseControl | protocol::kCapabilityLocalMouseCursor;
+    for (const bool host_sends : {false, true}) {
+        for (const bool viewer_renders : {false, true}) {
+            auto host = host_config();
+            auto viewer = viewer_config();
+            host.capabilities.flags = local_cursor;
+            viewer.capabilities.flags = local_cursor;
+            if (host_sends) {
+                host.capabilities.flags |= protocol::kCapabilitySendsCursor;
+            }
+            if (viewer_renders) {
+                viewer.capabilities.flags |= protocol::kCapabilityRendersCursor;
+            }
+            Simulation sim(host, viewer);
+            sim.connect();
+            sim.run_for(seconds(1));
+            ASSERT_EQ(sim.host.engine.state(), SessionState::Streaming);
+            const auto expected = protocol::kCapabilityLocalMouseCursor |
+                                  (host_sends && viewer_renders ? protocol::kCapabilitySendsCursor
+                                                               : 0);
+            EXPECT_EQ(sim.host.transport.mouse_flags, expected);
+            EXPECT_EQ(sim.viewer.transport.mouse_flags, expected);
+        }
+    }
+}
+
 TEST(SessionEngine, BuiltinMouseTargetRequiresScopeAndEnterThenDropsInFlightEventsOnExit) {
     auto host = host_config();
     auto viewer = viewer_config();

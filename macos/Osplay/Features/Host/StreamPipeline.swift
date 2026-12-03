@@ -111,8 +111,20 @@ final class StreamPipeline: @unchecked Sendable {
         }
     }
 
-    func setCursorVisible(_ visible: Bool) async {
-        await capture?.setCursorVisible(visible)
+    func setCursorVisible(_ visible: Bool) async -> Bool {
+        guard let capture else { return false }
+        let frameCountBeforeSwitch = capturedFrameCount
+        let updated = await capture.setCursorVisible(visible)
+        if updated {
+            // A keyframe requested after the switch must not replay a cached baked-in cursor.
+            queue.sync {
+                if capturedFrameCount == frameCountBeforeSwitch {
+                    lastFrame = nil
+                    keyframePending = true
+                }
+            }
+        }
+        return updated
     }
 
     func stop() async {

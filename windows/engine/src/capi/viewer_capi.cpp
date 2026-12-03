@@ -123,7 +123,8 @@ private:
 
 /// What this viewer announces beyond decoding.
 std::uint8_t capability_flags(const osplay_engine_viewer_config& config) {
-    unsigned flags = OSPLAY_CAPABILITY_LOCAL_MOUSE_CURSOR | OSPLAY_CAPABILITY_BUILTIN_MOUSE_TARGET;
+    unsigned flags = OSPLAY_CAPABILITY_LOCAL_MOUSE_CURSOR | OSPLAY_CAPABILITY_BUILTIN_MOUSE_TARGET |
+                     OSPLAY_CAPABILITY_RENDERS_CURSOR;
     if (config.plays_sound != 0) {
         flags |= OSPLAY_CAPABILITY_PLAYS_AUDIO;
     }
@@ -202,6 +203,8 @@ struct osplay_engine_viewer final : private osplay::engine::ViewerObserver,
         }
         const bool active_mouse = granted && mouse_requested.load();
         const bool local_cursor = active_mouse && osplay_session_uses_local_mouse_cursor(session);
+        const bool remote_cursor_shapes =
+            local_cursor && osplay_session_uses_mouse_cursor_shapes(session);
         const bool builtin = active_mouse && osplay_session_allows_builtin_mouse_target(session);
         osplay::engine::PresentationThread::MouseBottoms bottom{};
         if (builtin) {
@@ -210,7 +213,8 @@ struct osplay_engine_viewer final : private osplay::engine::ViewerObserver,
                     session, static_cast<std::uint8_t>(stream));
             }
         }
-        presentation->set_mouse_control(active_mouse, local_cursor, builtin, bottom);
+        presentation->set_mouse_control(active_mouse, local_cursor, builtin, bottom,
+                                        remote_cursor_shapes);
         mouse_state(active_mouse ? 2 : 0);
     }
 
@@ -349,6 +353,12 @@ osplay_session_callbacks core_callbacks(osplay_engine_viewer* viewer) {
     };
     callbacks.on_stream_stopped = [](void* context, uint8_t stream_id) {
         viewer_of(context)->orchestrator->on_stream_stopped(stream_id);
+    };
+    callbacks.on_cursor_shape = [](void* context, const osplay_cursor_shape* shape) {
+        viewer_of(context)->presentation->set_remote_cursor_shape(*shape);
+    };
+    callbacks.on_cursor_position = [](void* context, const osplay_cursor_position* position) {
+        viewer_of(context)->presentation->set_remote_cursor_position(*position);
     };
     callbacks.on_audio_config = [](void* context, const osplay_audio_config* config) {
         auto* self = viewer_of(context);

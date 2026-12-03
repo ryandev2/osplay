@@ -4,8 +4,10 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <exception>
 #include <limits>
+#include <new>
 #include <utility>
 
 namespace osplay::engine {
@@ -16,6 +18,7 @@ constexpr const wchar_t* kViewerClass = L"OsplayViewerWindow";
 constexpr UINT kTaskMessage = WM_APP + 1;
 constexpr UINT kMouseControlMessage = WM_APP + 2;
 constexpr UINT kBuiltinExitMessage = WM_APP + 3;
+constexpr UINT kCursorUpdateMessage = WM_APP + 4;
 constexpr int kHotkeyId = 1;
 constexpr int kMouseHotkeyId = 2;
 constexpr UINT_PTR kMouseMoveTimer = 1;
@@ -62,6 +65,64 @@ std::optional<std::uint8_t> button_for(UINT message, WPARAM wparam) {
 bool is_button_down(UINT message) {
     return message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_MBUTTONDOWN ||
            message == WM_XBUTTONDOWN;
+}
+
+bool follows_shape(std::uint32_t candidate, std::uint32_t previous) {
+    // Shape IDs increase for each change. A late datagram must not replace a newer cursor.
+    return std::bit_cast<std::int32_t>(candidate - previous) > 0;
+}
+
+HCURSOR make_cursor(const CursorImage& image) {
+    BITMAPINFO color_info{};
+    color_info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    color_info.bmiHeader.biWidth = image.width;
+    color_info.bmiHeader.biHeight = -static_cast<LONG>(image.height);
+    color_info.bmiHeader.biPlanes = 1;
+    color_info.bmiHeader.biBitCount = 32;
+    color_info.bmiHeader.biCompression = BI_RGB;
+    void* color_bits = nullptr;
+    const HBITMAP color =
+        CreateDIBSection(nullptr, &color_info, DIB_RGB_COLORS, &color_bits, nullptr, 0);
+    if (color == nullptr) {
+        return nullptr;
+    }
+
+    struct MaskInfo {
+        BITMAPINFOHEADER header;
+        std::array<RGBQUAD, 2> colors; // black and white entries for the 1-bit AND mask
+    };
+    MaskInfo mask_info{.header = color_info.bmiHeader,
+                       .colors = {RGBQUAD{}, RGBQUAD{255, 255, 255, 0}}};
+    mask_info.header.biBitCount = 1;
+    void* mask_bits = nullptr;
+    const HBITMAP mask = CreateDIBSection(nullptr, reinterpret_cast<BITMAPINFO*>(&mask_info),
+                                          DIB_RGB_COLORS, &mask_bits, nullptr, 0);
+    if (mask == nullptr) {
+        DeleteObject(color);
+        return nullptr;
+    }
+
+    std::memcpy(color_bits, image.bgra.data(), image.bgra.size());
+    // Align each 1-bit row to a DWORD. Transparent pixels also set the Win32 AND mask.
+    const auto mask_pitch = (static_cast<std::size_t>(image.width) + 31) / 32 * 4;
+    auto* mask_bytes = static_cast<std::uint8_t*>(mask_bits);
+    std::fill_n(mask_bytes, mask_pitch * image.height, std::uint8_t{0});
+    for (std::size_t row = 0; row < image.height; ++row) {
+        for (std::size_t x = 0; x < image.width; ++x) {
+            if (image.bgra[(row * image.width + x) * 4 + 3] == 0) {
+                mask_bytes[row * mask_pitch + x / 8] |= static_cast<std::uint8_t>(0x80U >> (x % 8));
+            }
+        }
+    }
+    ICONINFO info{.fIcon = FALSE,
+                  .xHotspot = image.hotspot_x,
+                  .yHotspot = image.hotspot_y,
+                  .hbmMask = mask,
+                  .hbmColor = color};
+    const HCURSOR cursor = CreateIconIndirect(&info);
+    DeleteObject(mask);
+    DeleteObject(color);
+    return cursor;
 }
 
 } // namespace
@@ -128,13 +189,24 @@ void PresentationThread::set_display_required(bool required) {
 }
 
 void PresentationThread::set_mouse_control(bool enabled, bool local_cursor, bool builtin_target,
-                                           const MouseBottoms& bottom) {
+                                           const MouseBottoms& bottom, bool remote_cursor_shapes) {
     for (std::size_t stream = 0; stream < bottom.size(); ++stream) {
         visible_bottom_[stream].store(bottom[stream] == 0 ? kFullViewerHeight : bottom[stream]);
     }
-    local_cursor_.store(local_cursor);
-    builtin_target_.store(builtin_target);
-    mouse_enabled_.store(enabled);
+    {
+        const std::scoped_lock lock(cursor_inbox_mutex_);
+        const bool accepts_remote_cursor = enabled && local_cursor && remote_cursor_shapes;
+        if (accepts_remote_cursor_ != accepts_remote_cursor) {
+            accepts_remote_cursor_ = accepts_remote_cursor;
+            pending_cursor_shape_.reset();
+            pending_cursor_position_.reset();
+            ++cursor_epoch_;
+        }
+        remote_cursor_shapes_.store(remote_cursor_shapes);
+        local_cursor_.store(local_cursor);
+        builtin_target_.store(builtin_target);
+        mouse_enabled_.store(enabled);
+    }
     if (control_window_ != nullptr) {
         PostMessageW(control_window_, kMouseControlMessage, 0, 0);
     }
@@ -143,6 +215,113 @@ void PresentationThread::set_mouse_control(bool enabled, bool local_cursor, bool
 void PresentationThread::leave_builtin_from_mac() {
     if (control_window_ != nullptr) {
         PostMessageW(control_window_, kBuiltinExitMessage, 0, 0);
+    }
+}
+
+void PresentationThread::set_remote_cursor_shape(const osplay_cursor_shape& shape) {
+    if (shape.width == 0 || shape.width > kMaxCursorSide || shape.height == 0 ||
+        shape.height > kMaxCursorSide || shape.hotspot_x >= shape.width ||
+        shape.hotspot_y >= shape.height || shape.bgra == nullptr ||
+        shape.length != static_cast<std::size_t>(shape.width) * shape.height * 4) {
+        return;
+    }
+    const std::scoped_lock lock(cursor_inbox_mutex_);
+    if (!accepts_remote_cursor_ ||
+        (pending_cursor_shape_ && !follows_shape(shape.shape_id, pending_cursor_shape_->id))) {
+        return;
+    }
+    try {
+        // The core's image storage is only valid for this callback.
+        pending_cursor_shape_ =
+            RemoteCursorShape{.id = shape.shape_id,
+                              .image = {.width = shape.width,
+                                        .height = shape.height,
+                                        .hotspot_x = shape.hotspot_x,
+                                        .hotspot_y = shape.hotspot_y,
+                                        .bgra = {shape.bgra, shape.bgra + shape.length}}};
+    } catch (const std::bad_alloc&) {
+        return;
+    }
+    post_cursor_update();
+}
+
+void PresentationThread::set_remote_cursor_position(const osplay_cursor_position& position) {
+    const std::scoped_lock lock(cursor_inbox_mutex_);
+    if (!accepts_remote_cursor_ ||
+        (pending_cursor_position_ &&
+         position.capture_time_us < pending_cursor_position_->capture_time_us)) {
+        return;
+    }
+    pending_cursor_position_ = position;
+    post_cursor_update();
+}
+
+void PresentationThread::post_cursor_update() {
+    // Called with cursor_inbox_mutex_ held. Never wait for the UI thread from the session callback.
+    if (!cursor_update_posted_ && control_window_ != nullptr) {
+        cursor_update_posted_ = PostMessageW(control_window_, kCursorUpdateMessage, 0, 0) != FALSE;
+    }
+}
+
+void PresentationThread::apply_cursor_updates() {
+    std::optional<RemoteCursorShape> shape;
+    std::optional<osplay_cursor_position> position;
+    std::uint32_t epoch = 0;
+    {
+        const std::scoped_lock lock(cursor_inbox_mutex_);
+        shape = std::exchange(pending_cursor_shape_, std::nullopt);
+        position = std::exchange(pending_cursor_position_, std::nullopt);
+        epoch = cursor_epoch_.load();
+        cursor_update_posted_ = false;
+    }
+    refresh_cursor_epoch();
+    if (epoch != applied_cursor_epoch_) {
+        return;
+    }
+    if (position && (!remote_cursor_position_ ||
+                     position->capture_time_us >= remote_cursor_position_->capture_time_us)) {
+        remote_cursor_position_ = position;
+    }
+    if (shape && (!remote_cursor_shape_id_ || follows_shape(shape->id, *remote_cursor_shape_id_)) &&
+        (!unconfirmed_cursor_shape_ || follows_shape(shape->id, unconfirmed_cursor_shape_->id))) {
+        unconfirmed_cursor_shape_ = std::move(shape);
+    }
+    if (remote_cursor_position_ && unconfirmed_cursor_shape_) {
+        const auto id = unconfirmed_cursor_shape_->id;
+        if (remote_cursor_position_->shape_id == id && remote_cursor_position_->visible != 0) {
+            const HCURSOR cursor = make_cursor(unconfirmed_cursor_shape_->image);
+            unconfirmed_cursor_shape_.reset();
+            if (cursor != nullptr) {
+                remote_cursor_shape_id_ = id;
+                replace_remote_cursor(cursor);
+                return;
+            }
+        } else if (follows_shape(remote_cursor_position_->shape_id, id)) {
+            unconfirmed_cursor_shape_.reset();
+        }
+    }
+    update_cursor();
+}
+
+void PresentationThread::refresh_cursor_epoch() {
+    const auto epoch = cursor_epoch_.load();
+    if (applied_cursor_epoch_ != epoch) {
+        applied_cursor_epoch_ = epoch;
+        unconfirmed_cursor_shape_.reset();
+        remote_cursor_shape_id_.reset();
+        remote_cursor_position_.reset();
+        replace_remote_cursor(nullptr);
+    }
+}
+
+void PresentationThread::replace_remote_cursor(HCURSOR cursor) {
+    const HCURSOR previous = std::exchange(remote_cursor_, cursor);
+    update_cursor();
+    if (previous != nullptr) {
+        if (GetCursor() == previous) {
+            SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+        }
+        DestroyCursor(previous);
     }
 }
 
@@ -399,8 +578,18 @@ void PresentationThread::update_cursor() {
     if (builtin_window_ != nullptr) {
         SetCursor(nullptr);
     } else if (pointer_event()) {
-        const bool show_local = !mouse_enabled_.load() || local_cursor_.load();
-        SetCursor(show_local ? LoadCursorW(nullptr, IDC_ARROW) : nullptr);
+        const bool forwarding = mouse_enabled_.load();
+        if (forwarding && !local_cursor_.load()) {
+            SetCursor(nullptr); // the legacy Mac stream already contains the cursor
+            return;
+        }
+        if (forwarding && remote_cursor_shapes_.load()) {
+            const bool visible = applied_cursor_epoch_ == cursor_epoch_.load() &&
+                                 remote_cursor_position_ && remote_cursor_position_->visible != 0;
+            SetCursor(visible ? remote_cursor_ : nullptr);
+            return;
+        }
+        SetCursor(LoadCursorW(nullptr, IDC_ARROW));
     }
 }
 
@@ -553,7 +742,13 @@ LRESULT CALLBACK PresentationThread::window_procedure(HWND window, UINT message,
             self->release_mouse();
             self->wheel_x_ = 0;
             self->wheel_y_ = 0;
+            self->refresh_cursor_epoch();
             self->update_cursor();
+        }
+        return 0;
+    case kCursorUpdateMessage:
+        if (self != nullptr) {
+            self->apply_cursor_updates();
         }
         return 0;
     case kBuiltinExitMessage:
@@ -574,6 +769,7 @@ LRESULT CALLBACK PresentationThread::window_procedure(HWND window, UINT message,
     case WM_CLOSE:
         if (self != nullptr) {
             self->leave_builtin(false);
+            self->replace_remote_cursor(nullptr);
             UnregisterHotKey(window, kMouseHotkeyId);
             UnregisterHotKey(window, kHotkeyId); // fails harmlessly if it was never registered
             DestroyWindow(window);

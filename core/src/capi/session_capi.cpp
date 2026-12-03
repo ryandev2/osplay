@@ -28,6 +28,8 @@ static_assert(OSPLAY_MAX_MONITORS == protocol::kMaxMonitors);
 static_assert(OSPLAY_MAX_STREAMS == protocol::kMaxStreams);
 static_assert(OSPLAY_CODEC_H264_ANNEX_B == protocol::kCodecH264AnnexB);
 static_assert(OSPLAY_CAPABILITY_PLAYS_AUDIO == protocol::kCapabilityPlaysAudio);
+static_assert(OSPLAY_CAPABILITY_SENDS_CURSOR == protocol::kCapabilitySendsCursor);
+static_assert(OSPLAY_CAPABILITY_RENDERS_CURSOR == protocol::kCapabilityRendersCursor);
 static_assert(OSPLAY_CAPABILITY_MOUSE_CONTROL == protocol::kCapabilityMouseControl);
 static_assert(OSPLAY_CAPABILITY_LOCAL_MOUSE_CURSOR == protocol::kCapabilityLocalMouseCursor);
 static_assert(OSPLAY_CAPABILITY_BUILTIN_MOUSE_TARGET == protocol::kCapabilityBuiltinMouseTarget);
@@ -1001,6 +1003,10 @@ osplay_result osplay_session_leave_builtin_mouse_target(osplay_session* session)
 
 bool osplay_session_uses_local_mouse_cursor(osplay_session* session) {
     return session != nullptr && session->session->uses_local_mouse_cursor();
+}
+
+bool osplay_session_uses_mouse_cursor_shapes(osplay_session* session) {
+    return session != nullptr && session->session->uses_mouse_cursor_shapes();
 }
 
 bool osplay_session_supports_builtin_mouse_target(osplay_session* session) {

@@ -277,6 +277,10 @@ typedef struct osplay_monitor {
     const char* name;
 } osplay_monitor;
 
+/* This viewer understands cursor shapes and positions sent outside the video. */
+#define OSPLAY_CAPABILITY_SENDS_CURSOR 1u
+#define OSPLAY_CAPABILITY_RENDERS_CURSOR 2u
+
 /* osplay_capabilities.flags bit (protocol 1.3): this viewer plays the host's sound. The core
  * announces it only to peers of protocol 1.3 or later. */
 #define OSPLAY_CAPABILITY_PLAYS_AUDIO 4u
@@ -692,6 +696,7 @@ osplay_result osplay_session_set_mouse_control_with_builtin(osplay_session* sess
 osplay_result osplay_session_leave_builtin_mouse_target(osplay_session* session);
 /* Nonblocking queries. The built-in scope is only allowed after the Mac grants it. */
 bool osplay_session_uses_local_mouse_cursor(osplay_session* session);
+bool osplay_session_uses_mouse_cursor_shapes(osplay_session* session);
 bool osplay_session_supports_builtin_mouse_target(osplay_session* session);
 bool osplay_session_allows_builtin_mouse_target(osplay_session* session);
 /// Publishes the last usable Y coordinate on an active viewer stream (1 ... 65535).

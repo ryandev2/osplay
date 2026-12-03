@@ -187,6 +187,10 @@ public final class CoreSession: Sendable {
             })
     }
 
+    public var usesMouseCursorShapes: Bool {
+        handle.withPointer { osplay_session_uses_mouse_cursor_shapes($0) } ?? false
+    }
+
     public var usesLocalMouseCursor: Bool {
         handle.withPointer { osplay_session_uses_local_mouse_cursor($0) } ?? false
     }
