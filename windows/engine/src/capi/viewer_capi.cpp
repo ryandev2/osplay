@@ -159,7 +159,7 @@ struct osplay_engine_viewer final : private osplay::engine::ViewerObserver,
     /// The host's sound (AUD-04): opened by AudioConfig, read from the core on WASAPI's thread.
     osplay::engine::WasapiAudioOutputs audio_outputs;
     osplay::engine::ViewerAudio audio;
-    std::atomic<bool> muted{false}; ///< the live mute: read, then silence
+    std::atomic<bool> muted{false};           ///< the live mute: read, then silence
     std::atomic<bool> mouse_requested{false}; ///< this PC explicitly opted into pointer forwarding
 
     /// Guards `active`: the UI thread reaches the orchestrator only while it exists.
@@ -471,7 +471,8 @@ osplay_engine_result osplay_engine_viewer_start(const osplay_engine_viewer_confi
                         });
                     },
                 .on_mouse_hotkey = [self] { self->mouse_shortcut(); },
-                .on_mouse = [self](const osplay_mouse_event& event) { self->port.send_mouse(event); },
+                .on_mouse =
+                    [self](const osplay_mouse_event& event) { self->port.send_mouse(event); },
             },
             hotkey_of(*config));
         viewer->streams =
@@ -561,7 +562,8 @@ osplay_engine_result osplay_engine_viewer_set_visible(osplay_engine_viewer* view
 
 osplay_engine_result osplay_engine_viewer_toggle_mouse_control(osplay_engine_viewer* viewer) {
     return guarded([&] {
-        return viewer == nullptr ? OSPLAY_ENGINE_ERROR_INVALID_ARGUMENT : viewer->toggle_mouse_control();
+        return viewer == nullptr ? OSPLAY_ENGINE_ERROR_INVALID_ARGUMENT
+                                 : viewer->toggle_mouse_control();
     });
 }
 

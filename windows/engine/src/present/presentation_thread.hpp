@@ -12,6 +12,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <future>
@@ -27,7 +28,7 @@ public:
     struct Callbacks {
         std::function<void()> on_hotkey;         ///< the hide/show hotkey was pressed
         std::function<void()> on_display_change; ///< monitors were added, removed or changed
-        std::function<void()> on_mouse_hotkey; ///< toggles forwarding to the Mac
+        std::function<void()> on_mouse_hotkey;   ///< toggles forwarding to the Mac
         std::function<void(const osplay_mouse_event&)> on_mouse; ///< a viewer-window pointer event
     };
 
@@ -79,7 +80,7 @@ private:
     std::unordered_map<HWND, std::uint8_t> viewer_windows_;
     std::optional<osplay_mouse_event> pointer_;
     std::optional<osplay_mouse_event> pending_move_;
-    ULONGLONG last_move_ = 0;
+    std::chrono::steady_clock::time_point last_move_{};
     unsigned pressed_ = 0;
     int wheel_x_ = 0;
     int wheel_y_ = 0;

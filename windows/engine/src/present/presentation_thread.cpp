@@ -15,8 +15,8 @@ constexpr UINT kMouseControlMessage = WM_APP + 2;
 constexpr int kHotkeyId = 1;
 constexpr int kMouseHotkeyId = 2;
 constexpr UINT_PTR kMouseMoveTimer = 1;
-constexpr ULONGLONG kMouseMoveIntervalMs = 8;
-constexpr unsigned kMouseButtonCount = 5;
+constexpr auto kMouseMoveInterval = std::chrono::milliseconds(8);
+constexpr std::uint8_t kMouseButtonCount = 5;
 
 std::uint16_t normalized_coordinate(LONG value, LONG extent) {
     if (extent <= 1) {
@@ -40,7 +40,7 @@ std::optional<std::uint8_t> button_for(UINT message, WPARAM wparam) {
         return 2;
     case WM_XBUTTONDOWN:
     case WM_XBUTTONUP:
-        return GET_XBUTTON_WPARAM(wparam) == XBUTTON1 ? 3 : 4;
+        return static_cast<std::uint8_t>(GET_XBUTTON_WPARAM(wparam) == XBUTTON1 ? 3 : 4);
     default:
         return std::nullopt;
     }
@@ -151,7 +151,7 @@ void PresentationThread::flush_motion() {
     const auto pending = std::exchange(pending_move_, std::nullopt);
     if (pending && mouse_enabled_.load() && pointer_event()) {
         emit_mouse(*pending);
-        last_move_ = GetTickCount64();
+        last_move_ = std::chrono::steady_clock::now();
     }
 }
 
@@ -182,7 +182,7 @@ void PresentationThread::update_cursor() {
 }
 
 bool PresentationThread::handle_mouse(HWND window, UINT message, WPARAM wparam) {
-    if (message == WM_CAPTURECHANGED || message == WM_CANCELMODE) {
+    if (message == WM_CAPTURECHANGED || message == WM_CANCELMODE || message == WM_MOUSELEAVE) {
         if (pressed_ != 0) {
             release_mouse();
         }
@@ -201,11 +201,11 @@ bool PresentationThread::handle_mouse(HWND window, UINT message, WPARAM wparam) 
     pointer_ = event;
     if (message == WM_MOUSEMOVE) {
         pending_move_ = event;
-        if (GetTickCount64() - last_move_ >= kMouseMoveIntervalMs) {
+        if (std::chrono::steady_clock::now() - last_move_ >= kMouseMoveInterval) {
             flush_motion();
         } else {
-            SetTimer(control_window_, kMouseMoveTimer, static_cast<UINT>(kMouseMoveIntervalMs),
-                     nullptr);
+            SetTimer(control_window_, kMouseMoveTimer,
+                     static_cast<UINT>(kMouseMoveInterval.count()), nullptr);
         }
         return true;
     }
@@ -226,6 +226,10 @@ bool PresentationThread::handle_mouse(HWND window, UINT message, WPARAM wparam) 
     if (is_button_down(message)) {
         pressed_ |= 1U << *button;
         SetCapture(window); // only during a pressed button over a viewer window
+        if (GetCapture() != window) {
+            TRACKMOUSEEVENT track{sizeof(TRACKMOUSEEVENT), TME_LEAVE, window, 0};
+            TrackMouseEvent(&track);
+        }
         event->kind = OSPLAY_MOUSE_BUTTON_DOWN;
     } else {
         pressed_ &= ~(1U << *button);
@@ -309,7 +313,8 @@ LRESULT CALLBACK PresentationThread::window_procedure(HWND window, UINT message,
     case WM_HOTKEY:
         if (self != nullptr && wparam == kHotkeyId && self->callbacks_.on_hotkey) {
             self->callbacks_.on_hotkey();
-        } else if (self != nullptr && wparam == kMouseHotkeyId && self->callbacks_.on_mouse_hotkey) {
+        } else if (self != nullptr && wparam == kMouseHotkeyId &&
+                   self->callbacks_.on_mouse_hotkey) {
             self->callbacks_.on_mouse_hotkey();
         }
         return 0;
@@ -354,7 +359,8 @@ LRESULT CALLBACK PresentationThread::viewer_procedure(HWND window, UINT message,
     if (message == WM_NCCREATE) {
         const auto* create =
             reinterpret_cast<const CREATESTRUCTW*>(lparam); // NOLINT(performance-no-int-to-ptr)
-        SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+        SetWindowLongPtrW(window, GWLP_USERDATA,
+                          reinterpret_cast<LONG_PTR>(create->lpCreateParams));
         return DefWindowProcW(window, message, wparam, lparam);
     }
     auto* self = reinterpret_cast<PresentationThread*>( // NOLINT(performance-no-int-to-ptr)

@@ -390,7 +390,8 @@ typedef struct osplay_engine_viewer_callbacks {
     void (*on_sound)(void* context, uint8_t playing);
     /* Windows mouse forwarding is off (0), waiting for the Mac (1), or granted (2). */
     void (*on_mouse_control)(void* context, uint8_t state, osplay_engine_result reason);
-    /* The viewer shortcut was pressed; the shell toggles control outside the presentation thread. */
+    /* The viewer shortcut was pressed; the shell toggles control outside the presentation thread.
+     */
     void (*on_mouse_shortcut)(void* context);
 } osplay_engine_viewer_callbacks;
 
