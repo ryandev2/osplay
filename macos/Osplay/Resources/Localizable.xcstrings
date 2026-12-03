@@ -2603,12 +2603,6 @@
             "value" : "Accessibility (Windows mouse)"
           }
         },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Toegankelijkheid (Windows-muis)"
-          }
-        },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2624,12 +2618,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Needed for Windows mouse control. If Osplay is already enabled in Settings, remove the old entry and add the current app."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nodig voor de Windows-muis. Staat Osplay in Instellingen al aan? Verwijder dan de oude vermelding en voeg de huidige app toe."
           }
         },
         "tr" : {
