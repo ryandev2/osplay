@@ -32,11 +32,9 @@ extension Tunables {
         /// Safety-net keyframe interval in seconds; keyframes normally come on request.
         static let maximumKeyframeInterval = 60.0
         static let profile = H264Profile.high
-        /// Frames a P-frame may reference, with low-latency rate control. VideoToolbox's default (12)
-        /// makes decoders that ignore the stream's "no reordering" hint (TV chips) hold 12 frames
-        /// before showing one: about 200 ms at 60 fps, and the last frames of a still screen (the
-        /// cursor) never appear.
-        static let referenceFrames = 1
+        /// One reference frame drops every second input on the M4 Pro low-latency encoder.
+        /// Two preserve its cadence while keeping decoder buffering below the default of twelve.
+        static let referenceFrames = 2
         /// The boxes a stream is fitted into for each stream size setting (DEVPLAN Phase 13c).
         static let streamBox720 = (width: 1280, height: 720)
         static let streamBox1080 = (width: 1920, height: 1080)

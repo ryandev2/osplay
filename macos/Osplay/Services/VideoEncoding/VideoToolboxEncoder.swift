@@ -95,8 +95,7 @@ final class VideoToolboxEncoder: VideoEncoding, @unchecked Sendable {
 
     private var isInvalidated: Bool { lock.withLock { invalidated } }
 
-    /// Whether this Mac is a virtual machine, whose encoder (CI's) accepts one reference frame and
-    /// then drops half the frames.
+    /// Whether this Mac is a virtual machine. Leave its encoder's reference-frame default alone.
     static var isVirtualMachine: Bool {
         var present: Int32 = 0
         var size = MemoryLayout<Int32>.size

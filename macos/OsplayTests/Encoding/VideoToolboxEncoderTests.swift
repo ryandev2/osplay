@@ -40,8 +40,8 @@ struct VideoToolboxEncoderTests {
         #expect(frames[1].captureTimeMicroseconds == 16_666)
     }
 
-    @Test("The stream references one frame, so a decoder holds no frames back")
-    func referencesOneFrame() throws {
+    @Test("The stream limits decoder buffering to the configured reference count")
+    func limitsReferenceFrames() throws {
         let collector = FrameCollector()
         let encoder = try VideoToolboxEncoder(configuration) { collector.append($0) }
         // Without low-latency rate control, or in a virtual machine (CI), the encoder keeps its default.
