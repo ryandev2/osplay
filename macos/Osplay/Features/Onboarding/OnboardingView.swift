@@ -22,6 +22,10 @@ struct OnboardingView: View {
                 symbol: Theme.Symbol.localNetwork, title: "onboarding.localNetwork",
                 detail: "onboarding.localNetwork.detail", granted: viewModel.localNetwork == .allowed,
                 action: "onboarding.openSettings", perform: viewModel.openLocalNetworkSettings)
+            PermissionRow(
+                symbol: Theme.Symbol.accessibility, title: "onboarding.accessibility",
+                detail: "onboarding.accessibility.detail", granted: viewModel.accessibility,
+                action: "onboarding.allow", perform: viewModel.allowAccessibility)
             if viewModel.offersSystemAudio {
                 PermissionRow(
                     symbol: Theme.Symbol.systemAudio, title: "onboarding.systemAudio",

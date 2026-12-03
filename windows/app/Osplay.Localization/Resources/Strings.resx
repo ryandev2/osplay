@@ -274,7 +274,7 @@
     <value>Automatic connection</value>
   </data>
   <data name="SettingsStartupMacDetail" xml:space="preserve">
-    <value>Connect to a paired Mac, then save it here with the current mouse setting. Osplay will wait for that Mac after you sign in to Windows.</value>
+    <value>Connect to a paired Mac, then save it here. Osplay will wait for that Mac after you sign in to Windows.</value>
   </data>
   <data name="SettingsStartupMacSelected" xml:space="preserve">
     <value>Connect to {0} automatically when Osplay starts with Windows.</value>

@@ -51,7 +51,8 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     private PendingSwap? _pendingSwap;
     private AutoConnectTarget? _autoConnectTarget;
     private bool _selectedModeAfterLaunch;
-    private bool _startupMousePending;
+    private bool _autoMousePending;
+    private bool _autoMouseRequested;
     private CancellationTokenSource? _autoConnectTimeout;
     private GlobalHotkey? _swapHotkey;
     private GlobalHotkey? _statsHotkey;
@@ -170,22 +171,19 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
 
     public string StartupMacDetail => _settings.StartupMac is { } mac &&
         _pairedDevices.TryGetValue(mac.DeviceId, out PairedDevice? peer)
-            ? Format(mac.UseWindowsMouse
-                ? Localization.Strings.SettingsStartupMacSelectedWithMouse
-                : Localization.Strings.SettingsStartupMacSelected, peer.Name)
+            ? Format(Localization.Strings.SettingsStartupMacSelectedWithMouse, peer.Name)
             : Localization.Strings.SettingsStartupMacDetail;
 
     internal void RememberStartupMac()
     {
         if (CanChooseStartupMac && _viewedHost is { } host)
         {
-            _settings.StartupMac = new StartupMacPreference(host.DeviceId, MouseControl == ViewerMouseState.Active);
+            _settings.StartupMac = new StartupMacPreference(host.DeviceId, true);
         }
     }
 
     internal void CancelStartupReconnect()
     {
-        _startupMousePending = false;
         if (_autoConnectTarget is { ExpectedPublicKey: not null })
         {
             ClearAutoConnectTarget();
@@ -425,7 +423,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     {
         _endedByUser = true;
         _selectedModeAfterLaunch = true;
-        _startupMousePending = false;
+        _autoMousePending = false;
         ClearAutoConnectTarget();
         foreach (HostEntry entry in ServingHosts())
         {
@@ -449,7 +447,8 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanUseWindowsMouse))]
     private async Task ToggleMouseControlAsync()
     {
-        _startupMousePending = false;
+        _autoMousePending = false;
+        _autoMouseRequested = false;
         if (CanUseWindowsMouse && _viewer is not null)
         {
             await _viewer.ToggleMouseControlAsync().ConfigureAwait(true);
@@ -875,9 +874,8 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
             _peerName = device.Name;
             _viewedHost = new ViewedHost(device, target?.ExpectedPublicKey);
             _endedByUser = false;
-            _startupMousePending = target?.ExpectedPublicKey is not null &&
-                _settings.StartupMac is { UseWindowsMouse: true } startup && startup.DeviceId == device.DeviceId &&
-                StartupRegistration.IsEnabled;
+            _autoMousePending = device.Platform == Platform.MacOS;
+            _autoMouseRequested = false;
             Attach(viewer);
             viewer.MonitorsChanged += () => _resumesAfterClose = true;
             viewer.VisibilityChanged += visible =>
@@ -887,7 +885,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
                 {
                     if (ReferenceEquals(viewer, _viewer))
                     {
-                        _startupMousePending = false;
+                        _autoMousePending = false;
                     }
                     _ = viewer.CancelMouseControlAsync();
                 }
@@ -915,7 +913,12 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
                     return;
                 }
                 MouseControl = state;
-                if (result != EngineResult.Ok)
+                bool unsupportedAutomaticRequest = _autoMouseRequested && result == EngineResult.PeerTooOld;
+                if (state != ViewerMouseState.Waiting)
+                {
+                    _autoMouseRequested = false;
+                }
+                if (result != EngineResult.Ok && !unsupportedAutomaticRequest)
                 {
                     ErrorMessage = result switch
                     {
@@ -927,7 +930,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
             };
             await viewer.SetMutedAsync(IsSoundMuted).ConfigureAwait(true);
             IsViewerVisible = true;
-            TryRequestStartupMouse(viewer);
+            TryRequestAutomaticMouse(viewer);
             IsSessionActive = true;
             ViewerStarted?.Invoke();
             Status = Format(Localization.Strings.ConnectionStatusConnecting, _peerName);
@@ -943,13 +946,14 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void TryRequestStartupMouse(EngineViewer viewer)
+    private void TryRequestAutomaticMouse(EngineViewer viewer)
     {
-        if (_startupMousePending && CanUseWindowsMouse && ReferenceEquals(viewer, _viewer))
+        if (_autoMousePending && CanUseWindowsMouse && ReferenceEquals(viewer, _viewer))
         {
-            _startupMousePending = false;
+            _autoMousePending = false;
             if (MouseControl == ViewerMouseState.Off)
             {
+                _autoMouseRequested = true;
                 _ = viewer.ToggleMouseControlAsync();
             }
         }
@@ -1280,7 +1284,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
                 RegisterStatsHotkey();
                 if (session is EngineViewer viewer)
                 {
-                    TryRequestStartupMouse(viewer);
+                    TryRequestAutomaticMouse(viewer);
                 }
                 _ = RefreshPeersAsync();
                 break;
@@ -1307,7 +1311,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
             ViewedHost? host = _viewedHost;
             _viewer = null;
             _viewedHost = null;
-            _startupMousePending = false;
+            _autoMousePending = false;
             _resumesAfterClose = false;
             _figures = [];
             _audioFigures = null;
@@ -1529,7 +1533,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         _pairing.Close();
         ClearAutoConnectTarget();
         _endedByUser = true;
-        _startupMousePending = false;
+        _autoMousePending = false;
         _viewedHost = null;
         IsStreaming = false;
         CanSwapRoles = false;

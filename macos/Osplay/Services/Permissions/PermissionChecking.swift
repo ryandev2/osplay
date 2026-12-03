@@ -1,3 +1,4 @@
+import ApplicationServices
 import CoreGraphics
 import Foundation
 
@@ -11,6 +12,10 @@ protocol PermissionChecking: Sendable {
     var screenRecordingSettingsURL: URL? { get }
     /// The Local Network pane of System Settings.
     var localNetworkSettingsURL: URL? { get }
+    /// Accessibility is needed only for a Windows mouse controlling this Mac.
+    var hasAccessibilityAccess: Bool { get }
+    func requestAccessibilityAccess() -> Bool
+    var accessibilitySettingsURL: URL? { get }
 }
 
 struct SystemPermissions: PermissionChecking {
@@ -24,5 +29,15 @@ struct SystemPermissions: PermissionChecking {
 
     var localNetworkSettingsURL: URL? {
         URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")
+    }
+
+    var hasAccessibilityAccess: Bool { AXIsProcessTrusted() }
+
+    func requestAccessibilityAccess() -> Bool {
+        AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
+
+    var accessibilitySettingsURL: URL? {
+        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
     }
 }

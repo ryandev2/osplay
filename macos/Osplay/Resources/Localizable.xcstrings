@@ -2013,13 +2013,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sta Osplay toe in Toegankelijkheid en klik opnieuw op Toestaan."
+            "value" : "Sta deze Osplay-build toe in Toegankelijkheid. De muisbediening wordt daarna automatisch actief."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Erişilebilirlik ayarlarında Osplay’e izin verin ve yeniden İzin ver’e tıklayın."
+            "value" : "Erişilebilirlik ayarlarında bu Osplay sürümüne izin verin. Fare denetimi otomatik olarak devam eder."
           }
         }
       }
@@ -2594,6 +2594,52 @@
         }
       }
     },
+    "onboarding.accessibility" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accessibility (Windows mouse)"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toegankelijkheid (Windows-muis)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erişilebilirlik (Windows faresi)"
+          }
+        }
+      }
+    },
+    "onboarding.accessibility.detail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Needed for Windows mouse control. If Osplay is already enabled in Settings, remove the old entry and add the current app."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nodig voor de Windows-muis. Staat Osplay in Instellingen al aan? Verwijder dan de oude vermelding en voeg de huidige app toe."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows faresiyle denetim için gerekir. Osplay Ayarlar’da zaten açıksa eski kaydı kaldırıp güncel uygulamayı ekleyin."
+          }
+        }
+      }
+    },
     "onboarding.allow" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2804,13 +2850,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Osplay needs two permissions"
+            "value" : "Osplay permissions"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Osplay'in iki izne ihtiyacı var"
+            "value" : "Osplay izinleri"
           }
         }
       }

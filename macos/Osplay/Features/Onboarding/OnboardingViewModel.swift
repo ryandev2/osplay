@@ -8,6 +8,7 @@ import Observation
 final class OnboardingViewModel {
     private(set) var screenRecording = false
     private(set) var localNetwork: LocalNetworkAccess = .unknown
+    private(set) var accessibility = false
     /// Optional (AUD-02): only sound on a display needs it, so it does not count for `isComplete`.
     private(set) var systemAudio: AudioCaptureAccess = .unknown
     /// Hidden before macOS 14.2, which cannot send its sound.
@@ -30,13 +31,17 @@ final class OnboardingViewModel {
         self.localNetworkCheck = localNetworkCheck
         self.settings = settings
         screenRecording = permissions.hasScreenRecordingAccess
+        accessibility = permissions.hasAccessibilityAccess
     }
 
     /// Everything granted (local network counts once macOS reports it allowed).
     var isComplete: Bool { screenRecording && localNetwork == .allowed }
 
     /// Whether the window should open at launch.
-    var needsAttention: Bool { !settings.hasCompletedOnboarding || !permissions.hasScreenRecordingAccess }
+    var needsAttention: Bool {
+        !settings.hasCompletedOnboarding || !permissions.hasScreenRecordingAccess
+            || (settings.rememberedMouseApproval != nil && !permissions.hasAccessibilityAccess)
+    }
 
     /// Starts watching; System Settings changes show up within a second.
     func start() {
@@ -50,7 +55,7 @@ final class OnboardingViewModel {
             },
             Task { [weak self] in
                 while !Task.isCancelled {
-                    self?.refreshScreenRecording()
+                    self?.refreshPermissions()
                     // Cancellation ends the loop through the condition above.
                     try? await Task.sleep(for: Tunables.Onboarding.pollInterval)
                 }
@@ -67,7 +72,16 @@ final class OnboardingViewModel {
         if !permissions.requestScreenRecordingAccess(), let url = permissions.screenRecordingSettingsURL {
             NSWorkspace.shared.open(url)
         }
-        refreshScreenRecording()
+        refreshPermissions()
+    }
+
+    func allowAccessibility() {
+        if !permissions.hasAccessibilityAccess && !permissions.requestAccessibilityAccess(),
+            let url = permissions.accessibilitySettingsURL
+        {
+            NSWorkspace.shared.open(url)
+        }
+        refreshPermissions()
     }
 
     /// Asks once; afterwards only System Settings can change it.
@@ -92,8 +106,9 @@ final class OnboardingViewModel {
         stop()
     }
 
-    private func refreshScreenRecording() {
+    private func refreshPermissions() {
         screenRecording = permissions.hasScreenRecordingAccess
+        accessibility = permissions.hasAccessibilityAccess
         systemAudio = audioPermission.access
     }
 }

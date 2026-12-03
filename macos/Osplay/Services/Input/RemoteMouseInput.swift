@@ -55,20 +55,11 @@ final class RemoteMouseInput {
     private var held: [UInt8: Int64] = [:]
     private var clicks: (button: UInt8, point: CGPoint, time: TimeInterval, count: Int64)?
     private var lastPoint: CGPoint?
-    private var requestedPermission = false
     private var middlePress: (anchor: CGPoint, displayID: CGDirectDisplayID)?
     private var middleScrollStarted = false
     private var middleScrollTask: Task<Void, Never>?
 
     var hasPermission: Bool { AXIsProcessTrusted() }
-
-    func requestPermission() -> Bool {
-        if hasPermission { return true }
-        guard !requestedPermission else { return false }
-        requestedPermission = true
-        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-        return AXIsProcessTrustedWithOptions(options)
-    }
 
     func apply(_ input: ViewerMouseEvent, target: MouseInputTarget) {
         guard hasPermission else { return }

@@ -274,7 +274,7 @@
     <value>Otomatik bağlantı</value>
   </data>
   <data name="SettingsStartupMacDetail" xml:space="preserve">
-    <value>Eşleştirilmiş bir Mac’e bağlanıp mevcut fare ayarıyla burada kaydedin. Osplay, Windows oturumu açıldığında o Mac’i bekler.</value>
+    <value>Eşleştirilmiş bir Mac’e bağlanıp burada kaydedin. Osplay, Windows oturumu açıldığında o Mac’i bekler.</value>
   </data>
   <data name="SettingsStartupMacSelected" xml:space="preserve">
     <value>Osplay Windows ile başladığında {0} aygıtına otomatik bağlan.</value>

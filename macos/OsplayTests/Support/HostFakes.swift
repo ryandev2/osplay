@@ -292,6 +292,9 @@ struct FakePermissions: PermissionChecking {
     func requestScreenRecordingAccess() -> Bool { hasScreenRecordingAccess }
     var screenRecordingSettingsURL: URL? { nil }
     var localNetworkSettingsURL: URL? { nil }
+    var hasAccessibilityAccess = false
+    func requestAccessibilityAccess() -> Bool { hasAccessibilityAccess }
+    var accessibilitySettingsURL: URL? { nil }
 }
 
 private func makePixelBuffer() -> CVPixelBuffer {

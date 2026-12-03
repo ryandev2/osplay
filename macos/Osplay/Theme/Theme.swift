@@ -132,6 +132,7 @@ enum Theme {
         static let advanced = "wrench.and.screwdriver"
         static let screenRecording = "rectangle.dashed.badge.record"
         static let localNetwork = "network"
+        static let accessibility = "accessibility"
         /// The Mac's sound plays on that display / stays on the Mac.
         static let soundOnDisplay = "speaker.wave.2.fill"
         static let soundOnMac = "speaker.slash"

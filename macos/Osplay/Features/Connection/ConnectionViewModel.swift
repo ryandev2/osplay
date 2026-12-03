@@ -408,14 +408,21 @@ final class ConnectionViewModel {
         }
         let includesBuiltInDisplay = mouseRequestIncludesBuiltInDisplay && mouseRequestSupportsBuiltInDisplay
         let remember = mouseRequestRememberApproval
-        if remoteMouse.requestPermission() {
+        if remoteMouse.hasPermission {
             approveMouseControl(connection, includesBuiltInDisplay: includesBuiltInDisplay, remember: remember)
             return
         }
+        waitForMouseAccessibility(connection, includesBuiltInDisplay: includesBuiltInDisplay, remember: remember)
+        openMouseAccessibilitySettings()
+    }
+
+    private func waitForMouseAccessibility(
+        _ connection: HostConnection, includesBuiltInDisplay: Bool, remember: Bool
+    ) {
         mouseNeedsAccessibility = true
         mouseAccessibilityTask?.cancel()
         mouseAccessibilityTask = Task { [weak self] in
-            for _ in 0..<45 {
+            while !Task.isCancelled {
                 do { try await Task.sleep(for: Tunables.Onboarding.pollInterval) } catch { return }
                 guard let self, self.mouseControlRequest?.id == connection.id else { return }
                 if self.remoteMouse.hasPermission {
@@ -442,7 +449,8 @@ final class ConnectionViewModel {
                 self.dependencies.settings.rememberedMouseApproval = .init(
                     deviceID: rememberedDeviceID, includesBuiltInDisplay: includesBuiltInDisplay)
             } catch {
-                self?.clearMouseControl(requested.id)
+                self?.error = .session(error)
+                self?.revokeMouseControl(requested.id)
             }
         }
     }
@@ -453,7 +461,10 @@ final class ConnectionViewModel {
     }
 
     func openMouseAccessibilitySettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+        let permissions = dependencies.permissions
+        if !permissions.hasAccessibilityAccess, !permissions.requestAccessibilityAccess(),
+            let url = permissions.accessibilitySettingsURL
+        {
             NSWorkspace.shared.open(url)
         }
     }
@@ -489,12 +500,15 @@ final class ConnectionViewModel {
         let approval = savedApproval.flatMap { $0.deviceID == deviceID ? $0 : nil }
         mouseRequestIncludesBuiltInDisplay = approval?.includesBuiltInDisplay ?? true
         mouseRequestRememberApproval = approval != nil || (deviceID != nil && savedApproval == nil)
-        if let approval, remoteMouse.hasPermission {
-            approveMouseControl(
-                connection, includesBuiltInDisplay: approval.includesBuiltInDisplay && supportsBuiltInDisplay,
-                remember: false)
+        if let approval {
+            let includesBuiltInDisplay = approval.includesBuiltInDisplay && supportsBuiltInDisplay
+            if remoteMouse.hasPermission {
+                approveMouseControl(connection, includesBuiltInDisplay: includesBuiltInDisplay, remember: false)
+            } else {
+                waitForMouseAccessibility(connection, includesBuiltInDisplay: includesBuiltInDisplay, remember: false)
+                MenuWindow.open()
+            }
         } else {
-            mouseNeedsAccessibility = approval != nil
             MenuWindow.open()
         }
     }
