@@ -2013,7 +2013,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sta deze Osplay-build toe in Toegankelijkheid. De muisbediening wordt daarna automatisch actief."
+            "value" : "Allow this version of Osplay in Accessibility. Mouse control will start automatically."
           }
         },
         "tr" : {
@@ -2030,7 +2030,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Muisbediening via %@"
+            "value" : "Mouse controlled by %@"
           }
         },
         "tr" : {
@@ -2047,7 +2047,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toestaan"
+            "value" : "Allow"
           }
         },
         "tr" : {
@@ -2096,7 +2096,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Weigeren"
+            "value" : "Deny"
           }
         },
         "tr" : {
@@ -2113,7 +2113,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wil je %@ de muis op deze Mac laten bedienen?"
+            "value" : "Allow %@ to control the mouse on this Mac?"
           }
         },
         "tr" : {
@@ -2146,7 +2146,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stop muisbediening"
+            "value" : "Stop mouse control"
           }
         },
         "tr" : {
@@ -2197,7 +2197,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Je bent verbonden met een mobiele hotspot."
+            "value" : "You are connected to a mobile hotspot."
           }
         },
         "tr" : {
