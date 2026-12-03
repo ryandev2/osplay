@@ -30,7 +30,7 @@ typedef struct osplay_version {
 /* Wire protocol constants (docs/PROTOCOL.md). */
 #define OSPLAY_PROTOCOL_VERSION 1
 /* 1.2: tablets; 1.3: audio; 1.4: mouse forwarding; 1.5: scoped mouse extensions. */
-#define OSPLAY_PROTOCOL_MINOR 5
+#define OSPLAY_PROTOCOL_MINOR 6
 #define OSPLAY_MAX_CONTROL_MESSAGE_SIZE 4096
 #define OSPLAY_MAX_MEDIA_PLAINTEXT_SIZE 1184
 
@@ -287,6 +287,7 @@ typedef struct osplay_monitor {
 #define OSPLAY_CAPABILITY_MOUSE_CONTROL 8u
 #define OSPLAY_CAPABILITY_LOCAL_MOUSE_CURSOR 16u
 #define OSPLAY_CAPABILITY_BUILTIN_MOUSE_TARGET 32u
+#define OSPLAY_CAPABILITY_MOUSE_CURSOR_POSITION 64u
 #define OSPLAY_BUILTIN_MOUSE_TARGET 255u
 #define OSPLAY_MAX_RELATIVE_MOUSE_DELTA 4096
 
@@ -697,6 +698,9 @@ osplay_result osplay_session_leave_builtin_mouse_target(osplay_session* session)
 /* Nonblocking queries. The built-in scope is only allowed after the Mac grants it. */
 bool osplay_session_uses_local_mouse_cursor(osplay_session* session);
 bool osplay_session_uses_mouse_cursor_shapes(osplay_session* session);
+/* With an active mouse grant, CursorPosition uses normalized coordinates, or -1/-1 for style only.
+ */
+bool osplay_session_uses_mouse_cursor_position(osplay_session* session);
 bool osplay_session_supports_builtin_mouse_target(osplay_session* session);
 bool osplay_session_allows_builtin_mouse_target(osplay_session* session);
 /// Publishes the last usable Y coordinate on an active viewer stream (1 ... 65535).

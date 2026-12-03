@@ -79,7 +79,8 @@ Check validate(const Capabilities& m) {
     const bool codecs_ok = m.codecs != 0 && (m.codecs & ~kCodecH264AnnexB) == 0;
     const auto known_flags = static_cast<std::uint8_t>(
         kCapabilitySendsCursor | kCapabilityRendersCursor | kCapabilityPlaysAudio |
-        kCapabilityMouseControl | kCapabilityLocalMouseCursor | kCapabilityBuiltinMouseTarget);
+        kCapabilityMouseControl | kCapabilityLocalMouseCursor | kCapabilityBuiltinMouseTarget |
+        kCapabilityMouseCursorPosition);
     const bool flags_ok = (m.flags & static_cast<std::uint8_t>(~known_flags)) == 0;
     if (!codecs_ok || !flags_ok || !in_range(m.max_streams, 1, kMaxStreams) ||
         !in_range(m.max_width, 320, 16384) || !in_range(m.max_height, 240, 16384) ||

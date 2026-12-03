@@ -3341,6 +3341,22 @@
         }
       }
     },
+    "settings.extendAtLaunch" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Extend this Mac when Osplay opens"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Osplay açıldığında bu Mac’in ekranını genişlet"
+          }
+        }
+      }
+    },
     "settings.hotkey" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -20,6 +20,7 @@ struct AppSettingsTests {
         let settings = AppSettings(defaults: try freshDefaults())
         #expect(settings.qualityPreset == .high)
         #expect(settings.streamSize == .native)
+        #expect(!settings.extendsAtLaunch)
         #expect(settings.viewerHotkey == Tunables.Viewer.toggleHotkey)
         #expect(!settings.showsStatsOverlay)
         #expect(settings.playsSound, "a Mac plays the other computer's sound unless the user turns it off")
@@ -35,6 +36,7 @@ struct AppSettingsTests {
         settings.showsStatsOverlay = true
         settings.setHiDPIChoice(.never, for: "abc")
         settings.hasCompletedOnboarding = true
+        settings.extendsAtLaunch = true
         settings.excludedDisplays = ["Built-in Retina Display|0|0"]
         settings.streamSize = .qhd1440
 
@@ -46,6 +48,7 @@ struct AppSettingsTests {
         #expect(reloaded.showsStatsOverlay)
         #expect(reloaded.hiDPIChoice(for: "abc") == .never)
         #expect(reloaded.hasCompletedOnboarding)
+        #expect(reloaded.extendsAtLaunch)
     }
 
     @Test("Remembered mouse approval preserves one device and clears when forgotten")

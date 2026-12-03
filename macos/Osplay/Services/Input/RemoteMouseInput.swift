@@ -21,6 +21,15 @@ struct MouseInputTarget: Sendable {
         return Self(displayID: id, visibleHeight: height, fullHeight: height)
     }
 
+    func viewerPosition(of point: CGPoint, in bounds: CGRect) -> CGPoint? {
+        guard bounds.contains(point), visibleHeight > 0, fullHeight >= visibleHeight else { return nil }
+        let x = (point.x - bounds.minX) / max(1, bounds.width - 1)
+        let frameY = min(CGFloat(visibleHeight - 1), (point.y - bounds.minY) * CGFloat(visibleHeight) / bounds.height)
+        let y = frameY / CGFloat(max(1, fullHeight - 1))
+        let maximum = CGFloat(UInt16.max)
+        return CGPoint(x: (min(x, 1) * maximum).rounded(), y: (y * maximum).rounded())
+    }
+
     func location(x: UInt16, y: UInt16, in bounds: CGRect) -> CGPoint? {
         guard !bounds.isEmpty, visibleHeight > 0, fullHeight >= visibleHeight else { return nil }
         if let position = builtInLocation {

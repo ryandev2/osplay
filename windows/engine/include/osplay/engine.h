@@ -73,6 +73,10 @@ OSPLAY_ENGINE_API osplay_version osplay_engine_core_version(void);
 OSPLAY_ENGINE_API osplay_engine_result osplay_engine_identity(uint8_t* out_public_key,
                                                               uint8_t* out_device_id);
 
+/* Computes the Bonjour device ID from a peer's public key. */
+OSPLAY_ENGINE_API osplay_engine_result osplay_engine_peer_device_id(const uint8_t* public_key,
+                                                                   uint8_t* out_device_id);
+
 typedef struct osplay_engine_peer {
     uint8_t public_key[OSPLAY_KEY_SIZE];
     char name_utf8[OSPLAY_ENGINE_NAME_SIZE];
@@ -408,6 +412,11 @@ typedef struct osplay_engine_stream_figures {
 OSPLAY_ENGINE_API osplay_engine_result osplay_engine_viewer_start(
     const osplay_engine_viewer_config* config, const osplay_engine_viewer_callbacks* callbacks,
     osplay_engine_viewer** out_viewer);
+
+/* Uses the stored viewer identity and accepts only this already paired public key. */
+OSPLAY_ENGINE_API osplay_engine_result osplay_engine_viewer_start_paired(
+    const osplay_engine_viewer_config* config, const osplay_engine_viewer_callbacks* callbacks,
+    const uint8_t* public_key, osplay_engine_viewer** out_viewer);
 
 /* Whether the hide/show hotkey could be registered (another program may own it). */
 OSPLAY_ENGINE_API osplay_engine_result

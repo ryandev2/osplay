@@ -15,6 +15,10 @@ internal static unsafe partial class NativeMethods
     [UnmanagedCallConv(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
     public static partial EngineResult Identity(byte* publicKey, byte* deviceId);
 
+    [LibraryImport(_engine, EntryPoint = "osplay_engine_peer_device_id")]
+    [UnmanagedCallConv(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    public static partial EngineResult PeerDeviceId(byte* publicKey, byte* deviceId);
+
     [LibraryImport(_engine, EntryPoint = "osplay_engine_peers")]
     [UnmanagedCallConv(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
     public static partial EngineResult Peers(NativePeer* peers, nuint capacity, nuint* count);
@@ -92,6 +96,11 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(_engine, EntryPoint = "osplay_engine_viewer_start")]
     [UnmanagedCallConv(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
     public static partial EngineResult ViewerStart(NativeViewerConfig* config, NativeViewerCallbacks* callbacks, nint* viewer);
+
+    [LibraryImport(_engine, EntryPoint = "osplay_engine_viewer_start_paired")]
+    [UnmanagedCallConv(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    public static partial EngineResult ViewerStartPaired(
+        NativeViewerConfig* config, NativeViewerCallbacks* callbacks, byte* publicKey, nint* viewer);
 
     [LibraryImport(_engine, EntryPoint = "osplay_engine_viewer_hotkey_registered")]
     [UnmanagedCallConv(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]

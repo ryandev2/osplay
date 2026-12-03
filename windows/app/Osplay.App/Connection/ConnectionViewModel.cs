@@ -27,6 +27,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     private readonly Dictionary<string, DeviceInfo> _found = [];
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly HashSet<string> _pairedNames = new(StringComparer.CurrentCultureIgnoreCase);
+    private readonly Dictionary<string, PairedDevice> _pairedDevices = new(StringComparer.Ordinal);
     private EngineBrowser? _browser;
     /// <summary>Host sessions: the one listening for the next viewer, and one per viewer.</summary>
     private readonly List<HostEntry> _hosts = [];
@@ -48,7 +49,9 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     private IReadOnlyList<StreamFigures> _figures = [];
     private AudioFigures? _audioFigures;
     private PendingSwap? _pendingSwap;
-    private string? _autoConnectDeviceId;
+    private AutoConnectTarget? _autoConnectTarget;
+    private bool _selectedModeAfterLaunch;
+    private bool _startupMousePending;
     private CancellationTokenSource? _autoConnectTimeout;
     private GlobalHotkey? _swapHotkey;
     private GlobalHotkey? _statsHotkey;
@@ -61,7 +64,18 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     private bool _resumesAfterClose;
 
     /// <summary>The host being viewed, so the session can come back after an interruption.</summary>
-    private sealed record ViewedHost(string DeviceId, string Name);
+    private sealed record ViewedHost(DeviceInfo Device, byte[]? ExpectedPublicKey)
+    {
+        public string DeviceId => Device.DeviceId;
+        public string Name => Device.Name;
+    }
+
+    /// <summary>A pending discovery match. Startup connections also pin the paired Mac's key.</summary>
+    private sealed record AutoConnectTarget(string DeviceId, byte[]? ExpectedPublicKey)
+    {
+        public bool Matches(DeviceInfo device) => device.DeviceId == DeviceId &&
+            (ExpectedPublicKey is null || (device.Platform == Platform.MacOS && device.IsCompatible));
+    }
 
     /// <summary>After an accepted role swap: the role this PC takes once the session has closed.</summary>
     private sealed record PendingSwap(ConnectionMode Role, string PeerDeviceId, string PeerName);
@@ -145,9 +159,38 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
 
     /// <summary>Frames flow in the viewer session.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanUseWindowsMouse))]
+    [NotifyPropertyChangedFor(nameof(CanUseWindowsMouse), nameof(CanChooseStartupMac))]
     [NotifyCanExecuteChangedFor(nameof(ToggleMouseControlCommand))]
     private bool _isStreaming;
+
+    public bool CanChooseStartupMac => IsStreaming && _viewer is not null &&
+        _viewedHost is { Device.Platform: Platform.MacOS } host && _pairedDevices.ContainsKey(host.DeviceId);
+
+    public bool HasStartupMac => _settings.StartupMac is not null;
+
+    public string StartupMacDetail => _settings.StartupMac is { } mac &&
+        _pairedDevices.TryGetValue(mac.DeviceId, out PairedDevice? peer)
+            ? Format(mac.UseWindowsMouse
+                ? Localization.Strings.SettingsStartupMacSelectedWithMouse
+                : Localization.Strings.SettingsStartupMacSelected, peer.Name)
+            : Localization.Strings.SettingsStartupMacDetail;
+
+    internal void RememberStartupMac()
+    {
+        if (CanChooseStartupMac && _viewedHost is { } host)
+        {
+            _settings.StartupMac = new StartupMacPreference(host.DeviceId, MouseControl == ViewerMouseState.Active);
+        }
+    }
+
+    internal void CancelStartupReconnect()
+    {
+        _startupMousePending = false;
+        if (_autoConnectTarget is { ExpectedPublicKey: not null })
+        {
+            ClearAutoConnectTarget();
+        }
+    }
 
     public bool CanUseWindowsMouse => IsViewing && IsStreaming && IsViewerVisible;
 
@@ -273,6 +316,16 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         await RefreshMonitorsAsync().ConfigureAwait(true);
         await CheckHealthAsync().ConfigureAwait(true);
         await RefreshNetworkAsync().ConfigureAwait(true);
+        if (_settings.StartupMac?.DeviceId is { } id && StartupRegistration.IsEnabled &&
+            _pairedDevices.TryGetValue(id, out PairedDevice? peer))
+        {
+            await SwitchModeAsync(ConnectionMode.Viewing, startupMacDeviceId: id).ConfigureAwait(true);
+            if (!_selectedModeAfterLaunch && IsViewing && _browser is not null &&
+                _settings.StartupMac?.DeviceId == id && StartupRegistration.IsEnabled)
+            {
+                _ = await AwaitHostAsync(id, null, peer.PublicKey).ConfigureAwait(true);
+            }
+        }
     }
 
     /// <summary>Ends every session and withdraws the Bonjour service; called before quitting.</summary>
@@ -303,16 +356,25 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private Task SetModeAsync(ConnectionMode mode) =>
+    private Task SetModeAsync(ConnectionMode mode)
+    {
+        _selectedModeAfterLaunch = true;
         // Selecting the active role again turns it off, like the Mac's role cards.
-        SwitchModeAsync(mode == Mode ? ConnectionMode.Off : mode);
+        return SwitchModeAsync(mode == Mode ? ConnectionMode.Off : mode);
+    }
 
-    private async Task SwitchModeAsync(ConnectionMode target)
+    private async Task SwitchModeAsync(ConnectionMode target, string? startupMacDeviceId = null)
     {
         await _gate.WaitAsync().ConfigureAwait(true);
         IsBusy = true;
         try
         {
+            if (startupMacDeviceId is not null &&
+                (_selectedModeAfterLaunch || !IsOff || _settings.StartupMac?.DeviceId != startupMacDeviceId ||
+                 !StartupRegistration.IsEnabled))
+            {
+                return;
+            }
             await StopAllAsync().ConfigureAwait(true);
             Mode = target;
             ErrorMessage = null;
@@ -362,6 +424,9 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     private async Task DisconnectAsync()
     {
         _endedByUser = true;
+        _selectedModeAfterLaunch = true;
+        _startupMousePending = false;
+        ClearAutoConnectTarget();
         foreach (HostEntry entry in ServingHosts())
         {
             await entry.Host.StopAsync().ConfigureAwait(true);
@@ -384,6 +449,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanUseWindowsMouse))]
     private async Task ToggleMouseControlAsync()
     {
+        _startupMousePending = false;
         if (CanUseWindowsMouse && _viewer is not null)
         {
             await _viewer.ToggleMouseControlAsync().ConfigureAwait(true);
@@ -721,15 +787,13 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
 
     private async Task StartBrowsingAsync()
     {
-        (EngineResult started, EngineBrowser? browser) = await EngineBrowser.StartAsync(_dispatcher).ConfigureAwait(true);
+        (EngineResult started, EngineBrowser? browser) = await EngineBrowser.StartAsync(_dispatcher, OnFound, OnLost).ConfigureAwait(true);
         if (browser is null)
         {
             Fail(ErrorMessages.For(started));
             return;
         }
         _browser = browser;
-        browser.Found += OnFound;
-        browser.Lost += OnLost;
         Status = Localization.Strings.ConnectionStatusSearching;
     }
 
@@ -741,11 +805,9 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         }
         _found[device.Label] = device;
         RebuildDevices();
-        if (device.DeviceId == _autoConnectDeviceId)
+        if (_autoConnectTarget is { } target && target.Matches(device))
         {
-            _autoConnectDeviceId = null;
-            _autoConnectTimeout?.Cancel();
-            _ = ConnectAsync(device);
+            _ = ConnectAsync(device, target);
         }
     }
 
@@ -770,8 +832,13 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         }
     }
 
-    private async Task ConnectAsync(DeviceInfo device)
+    private async Task ConnectAsync(DeviceInfo device, AutoConnectTarget? target = null)
     {
+        if (target is null)
+        {
+            _selectedModeAfterLaunch = true;
+            ClearAutoConnectTarget();
+        }
         if (!device.IsCompatible)
         {
             ErrorMessage = Localization.Strings.ErrorIncompatible;
@@ -781,10 +848,12 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         IsBusy = true;
         try
         {
-            if (_viewer is not null || Mode != ConnectionMode.Viewing)
+            if (_viewer is not null || Mode != ConnectionMode.Viewing ||
+                (target is not null && !ReferenceEquals(_autoConnectTarget, target)))
             {
                 return;
             }
+            ClearAutoConnectTarget();
             byte[] offered = [.. Monitors.Where(m => m.IsSelected).Select(m => m.Id)];
             if (Monitors.Count > 0 && offered.Length == 0)
             {
@@ -794,7 +863,8 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
             ErrorMessage = null;
             HotkeyGesture hotkey = _settings.ViewerHotkey;
             var options = new ViewerOptions(
-                _deviceName, device.Address, device.Port, offered, hotkey.Modifiers, hotkey.VirtualKey, _settings.PlaysSound);
+                _deviceName, device.Address, device.Port, offered, hotkey.Modifiers, hotkey.VirtualKey, _settings.PlaysSound,
+                target?.ExpectedPublicKey);
             (EngineResult started, EngineViewer? viewer) = await EngineViewer.StartAsync(_dispatcher, options).ConfigureAwait(true);
             if (viewer is null)
             {
@@ -803,8 +873,11 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
             }
             _viewer = viewer;
             _peerName = device.Name;
-            _viewedHost = new ViewedHost(device.DeviceId, device.Name);
+            _viewedHost = new ViewedHost(device, target?.ExpectedPublicKey);
             _endedByUser = false;
+            _startupMousePending = target?.ExpectedPublicKey is not null &&
+                _settings.StartupMac is { UseWindowsMouse: true } startup && startup.DeviceId == device.DeviceId &&
+                StartupRegistration.IsEnabled;
             Attach(viewer);
             viewer.MonitorsChanged += () => _resumesAfterClose = true;
             viewer.VisibilityChanged += visible =>
@@ -812,6 +885,10 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
                 IsViewerVisible = visible;
                 if (!visible)
                 {
+                    if (ReferenceEquals(viewer, _viewer))
+                    {
+                        _startupMousePending = false;
+                    }
                     _ = viewer.CancelMouseControlAsync();
                 }
             };
@@ -850,6 +927,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
             };
             await viewer.SetMutedAsync(IsSoundMuted).ConfigureAwait(true);
             IsViewerVisible = true;
+            TryRequestStartupMouse(viewer);
             IsSessionActive = true;
             ViewerStarted?.Invoke();
             Status = Format(Localization.Strings.ConnectionStatusConnecting, _peerName);
@@ -862,6 +940,18 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         {
             IsBusy = false;
             _ = _gate.Release();
+        }
+    }
+
+    private void TryRequestStartupMouse(EngineViewer viewer)
+    {
+        if (_startupMousePending && CanUseWindowsMouse && ReferenceEquals(viewer, _viewer))
+        {
+            _startupMousePending = false;
+            if (MouseControl == ViewerMouseState.Off)
+            {
+                _ = viewer.ToggleMouseControlAsync();
+            }
         }
     }
 
@@ -1013,22 +1103,23 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     /// Connects to this device as soon as Bonjour finds it as a host. Returns false when the
     /// timeout passed first; a null timeout waits as long as viewing stays on.
     /// </summary>
-    private async Task<bool> AwaitHostAsync(string deviceId, TimeSpan? timeout)
+    private async Task<bool> AwaitHostAsync(string deviceId, TimeSpan? timeout, byte[]? expectedPublicKey = null)
     {
-        DeviceInfo? known = _found.Values.FirstOrDefault(d => d.DeviceId == deviceId);
+        ClearAutoConnectTarget();
+        var target = new AutoConnectTarget(deviceId, expectedPublicKey);
+        _autoConnectTarget = target;
+        DeviceInfo? known = _found.Values.FirstOrDefault(target.Matches);
         if (known is not null)
         {
-            await ConnectAsync(known).ConfigureAwait(true);
+            await ConnectAsync(known, target).ConfigureAwait(true);
             return true;
         }
-        _autoConnectDeviceId = deviceId;
-        _autoConnectTimeout?.Cancel();
-        _autoConnectTimeout?.Dispose();
-        _autoConnectTimeout = new CancellationTokenSource();
         if (timeout is null)
         {
             return true; // OnFound connects when it appears
         }
+        _autoConnectTimeout?.Dispose();
+        _autoConnectTimeout = new CancellationTokenSource();
         try
         {
             await Task.Delay(timeout.Value, _autoConnectTimeout.Token).ConfigureAwait(true);
@@ -1037,13 +1128,24 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         {
             return true; // found, or the mode changed
         }
-        if (_autoConnectDeviceId != deviceId)
+        if (!ReferenceEquals(_autoConnectTarget, target))
         {
             return true;
         }
-        _autoConnectDeviceId = null;
+        ClearAutoConnectTarget();
         return false;
     }
+
+    private void ClearAutoConnectTarget()
+    {
+        _autoConnectTarget = null;
+        _autoConnectTimeout?.Cancel();
+    }
+
+    private bool CanReconnectTo(ViewedHost host) =>
+        host.ExpectedPublicKey is null ||
+        (_settings.StartupMac?.DeviceId == host.DeviceId && StartupRegistration.IsEnabled &&
+         _pairedDevices.ContainsKey(host.DeviceId));
 
     // --- Interruptions --------------------------------------------------------------------------
 
@@ -1107,7 +1209,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
             await browser.DisposeAsync().ConfigureAwait(true);
             string status = Status;
             await StartBrowsingAsync().ConfigureAwait(true);
-            if (_autoConnectDeviceId is not null)
+            if (_autoConnectTarget is not null)
             {
                 Status = status; // still "waiting for … to come back"
             }
@@ -1116,7 +1218,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
 
     /// <summary>Whether a closed viewer session should wait for its host and connect again.</summary>
     private bool ComesBack(CoreResult reason) =>
-        _viewedHost is not null && !_endedByUser && Mode == ConnectionMode.Viewing &&
+        _viewedHost is { } host && !_endedByUser && Mode == ConnectionMode.Viewing && CanReconnectTo(host) &&
         (_resumesAfterClose || reason is CoreResult.PeerSleeping or CoreResult.TimedOut or CoreResult.Network);
 
     private void RegisterSwapHotkey()
@@ -1176,6 +1278,10 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
                 Status = Format(Localization.Strings.ConnectionStatusConnected, PeerName(session));
                 CanSwapRoles = _pendingSwap is null;
                 RegisterStatsHotkey();
+                if (session is EngineViewer viewer)
+                {
+                    TryRequestStartupMouse(viewer);
+                }
                 _ = RefreshPeersAsync();
                 break;
             default:
@@ -1201,6 +1307,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
             ViewedHost? host = _viewedHost;
             _viewer = null;
             _viewedHost = null;
+            _startupMousePending = false;
             _resumesAfterClose = false;
             _figures = [];
             _audioFigures = null;
@@ -1219,9 +1326,9 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
             {
                 Status = Format(Localization.Strings.ConnectionStatusReconnecting, host.Name);
                 await Task.Delay(AppTunables.ReconnectDelay).ConfigureAwait(true);
-                if (Mode == ConnectionMode.Viewing && _viewer is null)
+                if (IsViewing && _viewer is null && !_endedByUser && CanReconnectTo(host))
                 {
-                    _ = await AwaitHostAsync(host.DeviceId, null).ConfigureAwait(true);
+                    _ = await AwaitHostAsync(host.DeviceId, null, host.ExpectedPublicKey).ConfigureAwait(true);
                 }
             }
             else if (Mode == ConnectionMode.Viewing)
@@ -1314,29 +1421,40 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         IReadOnlyList<PairedDevice> peers = await PairedDevices.ListAsync().ConfigureAwait(true);
         Peers.Clear();
         _pairedNames.Clear();
+        _pairedDevices.Clear();
         foreach (PairedDevice peer in peers.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             if (!peer.Revoked)
             {
                 _ = _pairedNames.Add(peer.Name);
+                if (peer.DeviceId.Length != 0)
+                {
+                    _pairedDevices[peer.DeviceId] = peer;
+                }
             }
             string detail = peer.Revoked
                 ? Localization.Strings.PeerRevoked
                 : LocalizedText.Format(Localization.Strings.PeerLastSeen, peer.LastSeen.ToLocalTime().ToString("g", CultureInfo.CurrentCulture));
             Peers.Add(new PeerItem(
                 peer.Name, detail, peer.Revoked,
-                new AsyncRelayCommand(() => ChangeAsync(PairedDevices.RevokeAsync(peer.PublicKey))),
-                new AsyncRelayCommand(() => ChangeAsync(PairedDevices.RemoveAsync(peer.PublicKey)))));
+                new AsyncRelayCommand(() => ChangeAsync(peer, PairedDevices.RevokeAsync(peer.PublicKey))),
+                new AsyncRelayCommand(() => ChangeAsync(peer, PairedDevices.RemoveAsync(peer.PublicKey)))));
         }
         RebuildDevices();
+        OnPropertyChanged(nameof(CanChooseStartupMac));
+        OnPropertyChanged(nameof(StartupMacDetail));
     }
 
-    private async Task ChangeAsync(Task<EngineResult> change)
+    private async Task ChangeAsync(PairedDevice peer, Task<EngineResult> change)
     {
         EngineResult result = await change.ConfigureAwait(true);
         if (result != EngineResult.Ok)
         {
             ErrorMessage = ErrorMessages.For(result);
+        }
+        else if (_settings.StartupMac?.DeviceId == peer.DeviceId)
+        {
+            _settings.StartupMac = null;
         }
         await RefreshPeersAsync().ConfigureAwait(true);
     }
@@ -1387,6 +1505,11 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
             case nameof(AppSettings.SwapHotkey):
                 OnPropertyChanged(nameof(SwapHint));
                 break;
+            case nameof(AppSettings.StartupMac):
+                CancelStartupReconnect();
+                OnPropertyChanged(nameof(StartupMacDetail));
+                OnPropertyChanged(nameof(HasStartupMac));
+                break;
             default:
                 break;
         }
@@ -1404,9 +1527,9 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     {
         _pairingQueue.Clear();
         _pairing.Close();
-        _autoConnectDeviceId = null;
-        _autoConnectTimeout?.Cancel();
+        ClearAutoConnectTarget();
         _endedByUser = true;
+        _startupMousePending = false;
         _viewedHost = null;
         IsStreaming = false;
         CanSwapRoles = false;

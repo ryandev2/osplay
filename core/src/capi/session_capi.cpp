@@ -32,6 +32,7 @@ static_assert(OSPLAY_CAPABILITY_SENDS_CURSOR == protocol::kCapabilitySendsCursor
 static_assert(OSPLAY_CAPABILITY_RENDERS_CURSOR == protocol::kCapabilityRendersCursor);
 static_assert(OSPLAY_CAPABILITY_MOUSE_CONTROL == protocol::kCapabilityMouseControl);
 static_assert(OSPLAY_CAPABILITY_LOCAL_MOUSE_CURSOR == protocol::kCapabilityLocalMouseCursor);
+static_assert(OSPLAY_CAPABILITY_MOUSE_CURSOR_POSITION == protocol::kCapabilityMouseCursorPosition);
 static_assert(OSPLAY_CAPABILITY_BUILTIN_MOUSE_TARGET == protocol::kCapabilityBuiltinMouseTarget);
 static_assert(OSPLAY_BUILTIN_MOUSE_TARGET == protocol::kBuiltinMouseTarget);
 static_assert(OSPLAY_MAX_RELATIVE_MOUSE_DELTA == protocol::kMaxRelativeMouseDelta);
@@ -1007,6 +1008,10 @@ bool osplay_session_uses_local_mouse_cursor(osplay_session* session) {
 
 bool osplay_session_uses_mouse_cursor_shapes(osplay_session* session) {
     return session != nullptr && session->session->uses_mouse_cursor_shapes();
+}
+
+bool osplay_session_uses_mouse_cursor_position(osplay_session* session) {
+    return session != nullptr && session->session->uses_mouse_cursor_position();
 }
 
 bool osplay_session_supports_builtin_mouse_target(osplay_session* session) {

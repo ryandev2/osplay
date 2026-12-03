@@ -35,6 +35,19 @@
                        Style="{StaticResource Osplay.Text.Caption}" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
                        Visibility="{Binding HasStartupError, Converter={StaticResource Osplay.Converter.BooleanToVisibility}}" />
 
+            <TextBlock Text="{x:Static res:Strings.SettingsStartupMac}" Style="{StaticResource Osplay.Text.Section}" />
+            <TextBlock Margin="{StaticResource Osplay.Thickness.ItemGap}" Text="{Binding Connection.StartupMacDetail}"
+                       Style="{StaticResource Osplay.Text.Caption}" TextWrapping="Wrap" />
+            <WrapPanel Margin="{StaticResource Osplay.Thickness.SectionGap}">
+              <ui:Button Margin="{StaticResource Osplay.Thickness.ButtonGap}"
+                         Content="{x:Static res:Strings.SettingsStartupMacChoose}"
+                         Command="{Binding UseConnectedMacAtStartupCommand}"
+                         IsEnabled="{Binding Connection.CanChooseStartupMac}" />
+              <ui:Button Content="{x:Static res:Strings.SettingsStartupMacClear}"
+                         Command="{Binding ClearStartupMacCommand}"
+                         Visibility="{Binding Connection.HasStartupMac, Converter={StaticResource Osplay.Converter.BooleanToVisibility}}" />
+            </WrapPanel>
+
             <ui:CardControl Margin="{StaticResource Osplay.Thickness.SectionGap}">
               <ui:CardControl.Header>
                 <StackPanel>

@@ -1,5 +1,11 @@
 import AppKit
+import CoreBridge
 import CoreGraphics
+
+struct NativeCursorLocation: Sendable {
+    let point: CGPoint
+    let time: UInt64
+}
 
 /// Adds cursor crossings between the Mac and the monitor row where Quartz has no shared edge.
 @MainActor
@@ -9,9 +15,14 @@ final class ThreeScreenCursorRouter {
     private var globalMonitor: Any?
     private var previousLocation: CGPoint?
     private var ignoreEventsThrough: CGEventTimestamp = 0
+    private(set) var latestNativeLocation: NativeCursorLocation?
+    private static let motion: NSEvent.EventTypeMask = [
+        .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+        .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel,
+    ]
 
     func update(displays: [CGDirectDisplayID]) {
-        guard displays.count == 3, Set(displays).count == 3 else {
+        guard !displays.isEmpty, Set(displays).count == displays.count else {
             stop()
             return
         }
@@ -22,12 +33,12 @@ final class ThreeScreenCursorRouter {
         }
         // The global monitor does not receive events delivered to Osplay's own windows.
         if globalMonitor == nil {
-            globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+            globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: Self.motion) { [weak self] event in
                 MainActor.assumeIsolated { self?.route(event) }
             }
         }
         if localMonitor == nil {
-            localMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+            localMonitor = NSEvent.addLocalMonitorForEvents(matching: Self.motion) { [weak self] event in
                 MainActor.assumeIsolated { self?.route(event) }
                 return event
             }
@@ -41,6 +52,7 @@ final class ThreeScreenCursorRouter {
         globalMonitor = nil
         displayIDs = []
         previousLocation = nil
+        latestNativeLocation = nil
         ignoreEventsThrough = 0
     }
 
@@ -51,6 +63,10 @@ final class ThreeScreenCursorRouter {
         let current = mouse.location
         let previous = previousLocation
         previousLocation = current
+        defer {
+            latestNativeLocation = NativeCursorLocation(
+                point: previousLocation ?? current, time: CoreClock.microseconds)
+        }
         let movement = CGVector(
             dx: CGFloat(mouse.getIntegerValueField(.mouseEventDeltaX)),
             dy: CGFloat(mouse.getIntegerValueField(.mouseEventDeltaY)))

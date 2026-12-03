@@ -119,8 +119,8 @@ def video(sequence: int, flags: int, frame_id: int, index: int, count: int, payl
     return media(0x02, sequence, body)
 
 
-def cursor_position(visible: int = 1, stream_id: int = 0) -> bytes:
-    body = u8(stream_id) + u8(visible) + u32(42) + i32(-5) + i32(1200) + u64(5_000_200_000)
+def cursor_position(visible: int = 1, stream_id: int = 0, x: int = -5, y: int = 1200) -> bytes:
+    body = u8(stream_id) + u8(visible) + u32(42) + i32(x) + i32(y) + u64(5_000_200_000)
     return media(0x03, 9, body)
 
 
@@ -169,6 +169,9 @@ def fixtures() -> list[tuple[str, str, str, int, str, bytes]]:
         ("control/pairing_accept.bin", "control", v, 0x03, "PairingConfirm accepted", control(0x03, u8(1))),
         ("control/capabilities.bin", "control", v, 0x04, "Capabilities, H.264, two streams, cursor both ways",
          capabilities(1, 2, 0b11, 7680, 4320, 240)),
+        ("control/capabilities_mouse_cursor_position.bin", "control", v, 0x04,
+         "Capabilities of a viewer that synchronizes cursor positions",
+         capabilities(1, 2, 0b1011010, 3840, 2160, 60)),
         ("control/viewer_monitors_two.bin", "control", v, 0x05, "Two lent monitors",
          viewer_monitors(monitor(0, 2560, 1440, 60_000, 597, 336, 100, "DELL U2723QE"),
                          monitor(1, 1920, 1080, 144_000, 527, 296, 100, ""))),
@@ -268,8 +271,8 @@ def fixtures() -> list[tuple[str, str, str, int, str, bytes]]:
          control(0x14, u8(1))),
         ("control/capabilities_plays_audio.bin", "control", v, 0x04, "Capabilities of a viewer that plays audio",
          capabilities(1, 1, 0b100, 3840, 2160, 60)),
-        ("malformed/capabilities_unknown_flag.bin", "control", e, VALUE_OUT_OF_RANGE, "flag bit 6",
-         capabilities(1, 1, 0b1000000, 3840, 2160, 60)),
+        ("malformed/capabilities_unknown_flag.bin", "control", e, VALUE_OUT_OF_RANGE, "flag bit 7",
+         capabilities(1, 1, 0b10000000, 3840, 2160, 60)),
         ("control/audio_config.bin", "control", v, 0x15, "AudioConfig: Opus stereo, 10 ms, 128 kbps",
          audio_config()),
         ("control/audio_stop.bin", "control", v, 0x16, "AudioStop", control(0x16)),
@@ -310,6 +313,10 @@ def fixtures() -> list[tuple[str, str, str, int, str, bytes]]:
         ("media/video_last_fragment.bin", "media", v, 0x02, "short last fragment of three",
          video(9, 0, 2, 2, 3, full[:100])),
         ("media/cursor_position.bin", "media", v, 0x03, "CursorPosition with negative x", cursor_position()),
+        ("media/mouse_cursor_position_normalized.bin", "media", v, 0x03,
+         "Mouse cursor sync using normalized x and y", cursor_position(stream_id=2, x=256, y=65535)),
+        ("media/mouse_cursor_position_appearance.bin", "media", v, 0x03,
+         "Mouse cursor sync updating appearance only", cursor_position(x=-1, y=-1)),
         ("media/cursor_shape_single.bin", "media", v, 0x04, "16x16 shape in one fragment", cursor_shape(16, 16, 0)),
         ("media/cursor_shape_first.bin", "media", v, 0x04, "first of four fragments of a 32x32 shape",
          cursor_shape(32, 32, 0)),

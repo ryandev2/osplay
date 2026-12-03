@@ -40,12 +40,33 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (StartupRegistration.SetEnabled(value))
         {
+            if (!value)
+            {
+                Connection.CancelStartupReconnect();
+            }
             StartupError = null;
             return;
         }
         StartupError = Localization.Strings.SettingsStartupFailed;
         StartsWithWindows = StartupRegistration.IsEnabled;
     }
+
+    [RelayCommand]
+    private void UseConnectedMacAtStartup()
+    {
+        if (!Connection.CanChooseStartupMac)
+        {
+            return;
+        }
+        StartsWithWindows = true;
+        if (StartsWithWindows)
+        {
+            Connection.RememberStartupMac();
+        }
+    }
+
+    [RelayCommand]
+    private void ClearStartupMac() => Settings.StartupMac = null;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasHotkeyMessage))]

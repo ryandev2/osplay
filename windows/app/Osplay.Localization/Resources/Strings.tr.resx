@@ -270,6 +270,24 @@
   <data name="SettingsStartWithWindows" xml:space="preserve">
     <value>Osplay Ryan Fork’u Windows ile başlat</value>
   </data>
+  <data name="SettingsStartupMac" xml:space="preserve">
+    <value>Otomatik bağlantı</value>
+  </data>
+  <data name="SettingsStartupMacDetail" xml:space="preserve">
+    <value>Eşleştirilmiş bir Mac’e bağlanıp mevcut fare ayarıyla burada kaydedin. Osplay, Windows oturumu açıldığında o Mac’i bekler.</value>
+  </data>
+  <data name="SettingsStartupMacSelected" xml:space="preserve">
+    <value>Osplay Windows ile başladığında {0} aygıtına otomatik bağlan.</value>
+  </data>
+  <data name="SettingsStartupMacSelectedWithMouse" xml:space="preserve">
+    <value>{0} aygıtına otomatik bağlan ve Windows faresiyle denetim iste.</value>
+  </data>
+  <data name="SettingsStartupMacChoose" xml:space="preserve">
+    <value>Başlangıçta bağlı Mac’i kullan</value>
+  </data>
+  <data name="SettingsStartupMacClear" xml:space="preserve">
+    <value>Otomatik bağlantıyı kaldır</value>
+  </data>
   <data name="SettingsStartupFailed" xml:space="preserve">
     <value>Windows bunun değiştirilmesine izin vermedi.</value>
   </data>

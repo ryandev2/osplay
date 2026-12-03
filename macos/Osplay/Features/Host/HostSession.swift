@@ -12,6 +12,7 @@ protocol HostCoreSession: AnyObject, Sendable {
     func setMouseControl(_ enabled: Bool, allowsBuiltInDisplay: Bool) throws(CoreError)
     var usesLocalMouseCursor: Bool { get }
     var usesMouseCursorShapes: Bool { get }
+    var usesMouseCursorPosition: Bool { get }
     func push(_ shape: CursorShape) throws(CoreError)
     func push(_ position: CursorPosition) throws(CoreError)
     var supportsBuiltInMouseTarget: Bool { get }
@@ -105,6 +106,7 @@ actor HostSession {
     private let policy: @Sendable () async -> HostDisplayPolicy
     private let budget: DisplayBudget
     private let dump: StreamDump?
+    private let nativeCursorLocation: @MainActor @Sendable () -> NativeCursorLocation?
     private var pipelines: [UInt8: StreamPipeline] = [:]
     private var mouseTargets: [UInt8: MouseInputTarget] = [:]
     private var builtInMouseTarget: MouseInputTarget?
@@ -114,6 +116,10 @@ actor HostSession {
     private var cursorShapeID: UInt32 = 0
     private var lastCursorSend: UInt64?
     private var cursorResendInterval: UInt64 = 0
+    private var lastCursorStream: UInt8?
+    private var lastPublishedLocalPoint: CGPoint?
+    private var lastPositionSend: UInt64 = 0
+    private var viewerInputAt: UInt64 = 0
     /// Taken from `budget` for this viewer; given back as its displays go.
     private var heldDisplays = 0
     private var failure: HostSessionError?
@@ -122,9 +128,11 @@ actor HostSession {
         core: any HostCoreSession, policy: @escaping @Sendable () async -> HostDisplayPolicy,
         displays: any DisplayLending, budget: DisplayBudget = DisplayBudget(),
         captures: any ScreenCaptureMaking, encoders: any VideoEncoderMaking, permissions: any PermissionChecking,
-        audioCaptures: any SystemAudioCaptureMaking = ProcessTapCaptureFactory(), dumpDirectory: URL? = nil
+        audioCaptures: any SystemAudioCaptureMaking = ProcessTapCaptureFactory(), dumpDirectory: URL? = nil,
+        nativeCursorLocation: @escaping @MainActor @Sendable () -> NativeCursorLocation? = { nil }
     ) {
         self.audioCaptures = audioCaptures
+        self.nativeCursorLocation = nativeCursorLocation
         self.core = core
         self.policy = policy
         self.displays = displays
@@ -180,6 +188,7 @@ actor HostSession {
                 eventSink.yield(.mouseControlChanged(enabled))
                 await updateCursorCapture(enabled && core.usesLocalMouseCursor)
             case .mouseEvent(let mouse):
+                viewerInputAt = CoreClock.microseconds
                 if mouse.streamID == CoreSession.builtInMouseTarget {
                     handleBuiltInMouse(mouse)
                 } else if let target = mouseTargets[mouse.streamID] {
@@ -321,6 +330,10 @@ actor HostSession {
 
         lastCursorImage = nil
         lastCursorSend = nil
+        lastCursorStream = nil
+        lastPublishedLocalPoint = nil
+        lastPositionSend = 0
+        viewerInputAt = CoreClock.microseconds
         cursorUpdates = Task { [weak self] in
             // Let the first clean frames from the updated capture reach Windows before showing
             // the native pointer over the previously presented frame.
@@ -333,28 +346,61 @@ actor HostSession {
     }
 
     private func publishCursorImage() async -> Bool {
-        guard captureUsesWindowsCursor, let streamID = mouseTargets.keys.min() else { return false }
+        guard captureUsesWindowsCursor, let fallbackStream = mouseTargets.keys.min() else { return false }
+        let followsHost = core.usesMouseCursorPosition
+        let local = followsHost ? await nativeCursorLocation() : nil
         let bounds = mouseTargets.values.map { CGDisplayBounds($0.displayID) }
         let image = await SystemCursorImage.sample(in: bounds)
-        guard !Task.isCancelled, captureUsesWindowsCursor, mouseTargets[streamID] != nil else { return false }
+        guard !Task.isCancelled, captureUsesWindowsCursor, mouseTargets[fallbackStream] != nil else { return false }
+
+        var streamID = fallbackStream
+        var localPoint: CGPoint?
+        if let local, local.time > viewerInputAt, image != nil {
+            for (id, target) in mouseTargets {
+                if let point = target.viewerPosition(of: local.point, in: CGDisplayBounds(target.displayID)) {
+                    streamID = id
+                    localPoint = point
+                    break
+                }
+            }
+        }
+        if localPoint != nil, builtInMouseTarget?.builtInLocation != nil {
+            // The trackpad crossed into a shared display while Windows owned the physical panel.
+            // End the relative handoff before telling the viewer where the Mac cursor is now.
+            guard (try? core.leaveBuiltInMouseTarget()) != nil else { return true }
+            builtInMouseTarget?.builtInLocation = nil
+            eventSink.yield(.mouseBuiltInExited)
+        }
+
         let now = CoreClock.microseconds
-        let changed = lastCursorSend == nil || image != lastCursorImage
-        if changed {
+        let imageChanged = lastCursorSend == nil || image != lastCursorImage
+        let shapeChanged = imageChanged || streamID != lastCursorStream
+        let resendShape = shapeChanged || lastCursorSend.map { now - $0 >= cursorResendInterval } != false
+        let sendPosition =
+            resendShape || localPoint != lastPublishedLocalPoint
+            || (localPoint != nil && now - lastPositionSend >= 120_000)
+        guard sendPosition else { return true }
+        if imageChanged {
             cursorShapeID &+= 1
             if cursorShapeID == 0 { cursorShapeID = 1 }
-        } else if let lastCursorSend, now - lastCursorSend < cursorResendInterval {
-            return true
         }
+        let metadataOnly = followsHost ? -1 : 0
         do throws(CoreError) {
-            if let image { try core.push(image.shape(streamID: streamID, id: cursorShapeID)) }
+            if resendShape, let image { try core.push(image.shape(streamID: streamID, id: cursorShapeID)) }
             try core.push(
                 CursorPosition(
-                    streamID: streamID, isVisible: image != nil, shapeID: cursorShapeID, x: 0, y: 0,
-                    captureTimeMicroseconds: now))
-            lastCursorImage = image
-            lastCursorSend = now
-            // Retry lost shape fragments promptly once, then keep updates infrequent while idle.
-            cursorResendInterval = changed ? 120_000 : 3_000_000
+                    streamID: streamID, isVisible: image != nil, shapeID: cursorShapeID,
+                    x: Int32(localPoint.map(\.x) ?? CGFloat(metadataOnly)),
+                    y: Int32(localPoint.map(\.y) ?? CGFloat(metadataOnly)), captureTimeMicroseconds: now))
+            if resendShape {
+                lastCursorImage = image
+                lastCursorSend = now
+                lastCursorStream = streamID
+                // Retry lost shape fragments promptly once, then keep updates infrequent while idle.
+                cursorResendInterval = shapeChanged ? 120_000 : 3_000_000
+            }
+            lastPublishedLocalPoint = localPoint
+            lastPositionSend = now
         } catch {
             return false
         }

@@ -347,7 +347,7 @@ internal sealed unsafe class EngineHost : EngineSession
 /// <summary>Where and how a viewer session runs.</summary>
 internal sealed record ViewerOptions(
     string DeviceName, string Address, ushort Port, IReadOnlyList<byte> MonitorIds, uint HotkeyModifiers,
-    uint HotkeyKey, bool PlaysSound);
+    uint HotkeyKey, bool PlaysSound, byte[]? ExpectedPublicKey = null);
 
 /// <summary>Windows shows a remote screen on its monitors.</summary>
 internal sealed unsafe class EngineViewer : EngineSession
@@ -387,7 +387,7 @@ internal sealed unsafe class EngineViewer : EngineSession
             byte[] monitors = [.. options.MonitorIds];
             try
             {
-                fixed (byte* monitorIds = monitors)
+                fixed (byte* monitorIds = monitors, expectedPublicKey = options.ExpectedPublicKey)
                 {
                     var config = new NativeViewerConfig
                     {
@@ -422,7 +422,9 @@ internal sealed unsafe class EngineViewer : EngineSession
                         OnMouseCaptureLost = &OnMouseCaptureLost,
                     };
                     nint handle;
-                    EngineResult result = NativeMethods.ViewerStart(&config, &callbacks, &handle);
+                    EngineResult result = expectedPublicKey == null
+                        ? NativeMethods.ViewerStart(&config, &callbacks, &handle)
+                        : NativeMethods.ViewerStartPaired(&config, &callbacks, expectedPublicKey, &handle);
                     if (result != EngineResult.Ok)
                     {
                         return (result, (EngineViewer?)null);

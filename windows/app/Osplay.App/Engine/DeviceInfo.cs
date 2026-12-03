@@ -11,4 +11,4 @@ internal sealed record DeviceInfo(
 }
 
 /// <summary>A device this PC paired with.</summary>
-internal sealed record PairedDevice(byte[] PublicKey, string Name, bool Revoked, DateTimeOffset LastSeen);
+internal sealed record PairedDevice(byte[] PublicKey, string DeviceId, string Name, bool Revoked, DateTimeOffset LastSeen);

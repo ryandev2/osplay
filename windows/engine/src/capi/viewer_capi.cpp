@@ -19,6 +19,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -124,7 +125,7 @@ private:
 /// What this viewer announces beyond decoding.
 std::uint8_t capability_flags(const osplay_engine_viewer_config& config) {
     unsigned flags = OSPLAY_CAPABILITY_LOCAL_MOUSE_CURSOR | OSPLAY_CAPABILITY_BUILTIN_MOUSE_TARGET |
-                     OSPLAY_CAPABILITY_RENDERS_CURSOR;
+                     OSPLAY_CAPABILITY_RENDERS_CURSOR | OSPLAY_CAPABILITY_MOUSE_CURSOR_POSITION;
     if (config.plays_sound != 0) {
         flags |= OSPLAY_CAPABILITY_PLAYS_AUDIO;
     }
@@ -163,6 +164,7 @@ struct osplay_engine_viewer final : private osplay::engine::ViewerObserver,
     std::unique_ptr<osplay::engine::ViewerOrchestrator> orchestrator;
     osplay_session* session = nullptr;
     osplay::engine::SessionTrust trust; ///< answers trust when started with the stored identity
+    std::optional<osplay::engine::PublicKey> expected_peer; ///< set before starting the core
     /// The host's sound (AUD-04): opened by AudioConfig, read from the core on WASAPI's thread.
     osplay::engine::WasapiAudioOutputs audio_outputs;
     osplay::engine::ViewerAudio audio;
@@ -205,6 +207,8 @@ struct osplay_engine_viewer final : private osplay::engine::ViewerObserver,
         const bool local_cursor = active_mouse && osplay_session_uses_local_mouse_cursor(session);
         const bool remote_cursor_shapes =
             local_cursor && osplay_session_uses_mouse_cursor_shapes(session);
+        const bool remote_cursor_position =
+            remote_cursor_shapes && osplay_session_uses_mouse_cursor_position(session);
         const bool builtin = active_mouse && osplay_session_allows_builtin_mouse_target(session);
         osplay::engine::PresentationThread::MouseBottoms bottom{};
         if (builtin) {
@@ -214,7 +218,7 @@ struct osplay_engine_viewer final : private osplay::engine::ViewerObserver,
             }
         }
         presentation->set_mouse_control(active_mouse, local_cursor, builtin, bottom,
-                                        remote_cursor_shapes);
+                                        remote_cursor_shapes, remote_cursor_position);
         mouse_state(active_mouse ? 2 : 0);
     }
 
@@ -326,6 +330,14 @@ osplay_session_callbacks core_callbacks(osplay_engine_viewer* viewer) {
     };
     callbacks.on_trust_query = [](void* context, const uint8_t* key) {
         auto* self = viewer_of(context);
+        if (self->expected_peer) {
+            // Discovery is an address hint. Authenticate the chosen key and re-check that
+            // it is still paired, without opening a pairing prompt for any other computer.
+            return std::ranges::equal(*self->expected_peer, std::span(key, OSPLAY_KEY_SIZE)) &&
+                           self->trust.trust(key) == OSPLAY_TRUST_TRUSTED
+                       ? OSPLAY_TRUST_TRUSTED
+                       : OSPLAY_TRUST_BLOCKED;
+        }
         return self->trust.stored() ? self->trust.trust(key)
                                     : self->callbacks.on_trust_query(self->callbacks.context, key);
     };
@@ -468,9 +480,9 @@ osplay_engine_result osplay_engine_list_monitors(osplay_engine_monitor* out_moni
     });
 }
 
-osplay_engine_result osplay_engine_viewer_start(const osplay_engine_viewer_config* config,
-                                                const osplay_engine_viewer_callbacks* callbacks,
-                                                osplay_engine_viewer** out_viewer) {
+static osplay_engine_result start_viewer(const osplay_engine_viewer_config* config,
+                                        const osplay_engine_viewer_callbacks* callbacks,
+                                        const uint8_t* public_key, osplay_engine_viewer** out_viewer) {
     return guarded([&] {
         if (out_viewer == nullptr) {
             return OSPLAY_ENGINE_ERROR_INVALID_ARGUMENT;
@@ -480,10 +492,15 @@ osplay_engine_result osplay_engine_viewer_start(const osplay_engine_viewer_confi
             config->host_utf8 == nullptr || config->port == 0 ||
             (config->monitor_ids == nullptr && config->monitor_id_count != 0) ||
             callbacks == nullptr || callbacks->on_state == nullptr ||
-            (config->secret_key != nullptr && callbacks->on_trust_query == nullptr)) {
+            (config->secret_key != nullptr &&
+             (callbacks->on_trust_query == nullptr || public_key != nullptr))) {
             return OSPLAY_ENGINE_ERROR_INVALID_ARGUMENT;
         }
         auto viewer = std::make_unique<osplay_engine_viewer>(*callbacks);
+        if (public_key != nullptr) {
+            auto& peer = viewer->expected_peer.emplace();
+            std::copy_n(public_key, peer.size(), peer.begin());
+        }
         osplay::engine::KeyStoreError store_failure{};
         auto secret = viewer->trust.secret_for(config->secret_key, store_failure);
         if (!secret) {
@@ -574,6 +591,24 @@ osplay_engine_result osplay_engine_viewer_start(const osplay_engine_viewer_confi
         *out_viewer = viewer.release(); // ownership passes to the caller until _destroy
         return OSPLAY_ENGINE_OK;
     });
+}
+
+osplay_engine_result osplay_engine_viewer_start(const osplay_engine_viewer_config* config,
+                                                const osplay_engine_viewer_callbacks* callbacks,
+                                                osplay_engine_viewer** out_viewer) {
+    return start_viewer(config, callbacks, nullptr, out_viewer);
+}
+
+osplay_engine_result osplay_engine_viewer_start_paired(
+    const osplay_engine_viewer_config* config, const osplay_engine_viewer_callbacks* callbacks,
+    const uint8_t* public_key, osplay_engine_viewer** out_viewer) {
+    if (public_key == nullptr) {
+        if (out_viewer != nullptr) {
+            *out_viewer = nullptr;
+        }
+        return OSPLAY_ENGINE_ERROR_INVALID_ARGUMENT;
+    }
+    return start_viewer(config, callbacks, public_key, out_viewer);
 }
 
 osplay_engine_result osplay_engine_viewer_hotkey_registered(osplay_engine_viewer* viewer,

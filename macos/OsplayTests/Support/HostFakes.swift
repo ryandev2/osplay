@@ -39,6 +39,7 @@ final class FakeHostCore: HostCoreSession, @unchecked Sendable {
     let usesLocalMouseCursor: Bool
     var supportsBuiltInMouseTarget: Bool { false }
     var usesMouseCursorShapes: Bool { false }
+    var usesMouseCursorPosition: Bool { false }
     func push(_ shape: CursorShape) throws(CoreError) {}
     func push(_ position: CursorPosition) throws(CoreError) {}
     func setMouseTargetVisibleBottom(streamID: UInt8, y: UInt16) throws(CoreError) {}

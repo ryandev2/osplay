@@ -19,6 +19,11 @@ final class AppSettings {
         didSet { defaults.set(rightDisplayBottomInset, forKey: Key.rightDisplayBottomInset) }
     }
 
+    /// Reopens sharing when this app starts, using the usual permission and hotspot checks.
+    var extendsAtLaunch: Bool {
+        didSet { defaults.set(extendsAtLaunch, forKey: Key.extendsAtLaunch) }
+    }
+
     /// Hides and shows the viewer.
     var viewerHotkey: Hotkey {
         didSet { save(viewerHotkey, forKey: Key.viewerHotkey) }
@@ -89,6 +94,7 @@ final class AppSettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         qualityPreset = defaults.string(forKey: Key.qualityPreset).flatMap(QualityPreset.init) ?? .high
+        extendsAtLaunch = defaults.bool(forKey: Key.extendsAtLaunch)
         streamSize = defaults.string(forKey: Key.streamSize).flatMap(StreamSizePreset.init) ?? .native
         rightDisplayBottomInset = min(1000, max(0, defaults.object(forKey: Key.rightDisplayBottomInset) as? Int ?? 190))
         viewerHotkey = Self.load(Hotkey.self, from: defaults, forKey: Key.viewerHotkey) ?? Tunables.Viewer.toggleHotkey
@@ -145,6 +151,7 @@ final class AppSettings {
 
     private enum Key {
         static let qualityPreset = "qualityPreset"
+        static let extendsAtLaunch = "extendsAtLaunch"
         static let streamSize = "streamSize"
         static let rightDisplayBottomInset = "rightDisplayBottomInset"
         static let viewerHotkey = "viewerHotkey"

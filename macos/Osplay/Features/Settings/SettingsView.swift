@@ -38,6 +38,7 @@ private struct GeneralSettings: View {
                     .foregroundStyle(Theme.Colors.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Toggle("settings.extendAtLaunch", isOn: Bindable(viewModel.settings).extendsAtLaunch)
             LabeledContent("settings.hotkey") {
                 VStack(alignment: .trailing, spacing: Theme.Spacing.small) {
                     HotkeyRecorder(hotkey: viewModel.settings.viewerHotkey, record: viewModel.record)

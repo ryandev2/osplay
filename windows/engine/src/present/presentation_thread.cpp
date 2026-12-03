@@ -25,6 +25,9 @@ constexpr int kHotkeyId = 1;
 constexpr int kMouseHotkeyId = 2;
 constexpr UINT_PTR kMouseMoveTimer = 1;
 constexpr auto kMouseMoveInterval = std::chrono::milliseconds(8);
+constexpr auto kLocalMousePriority = std::chrono::milliseconds(80);
+constexpr auto kRemoteCursorFreshness = std::chrono::milliseconds(200);
+constexpr auto kWarpMessageLifetime = std::chrono::milliseconds(100);
 constexpr std::uint8_t kMouseButtonCount = 5;
 constexpr std::uint16_t kFullViewerHeight = std::numeric_limits<std::uint16_t>::max();
 constexpr USHORT kDesktopUsagePage = 1;
@@ -43,6 +46,16 @@ std::uint16_t normalized_coordinate(LONG value, LONG extent) {
     const auto position = std::clamp(value, 0L, extent - 1);
     return static_cast<std::uint16_t>(static_cast<std::int64_t>(position) * UINT16_MAX /
                                       (extent - 1));
+}
+
+LONG client_coordinate(std::int32_t normalized, LONG extent) {
+    return static_cast<LONG>(
+        (static_cast<std::int64_t>(normalized) * (extent - 1) + UINT16_MAX / 2) / UINT16_MAX);
+}
+
+bool system_mouse_button_down() {
+    constexpr std::array buttons{VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2};
+    return std::ranges::any_of(buttons, [](int button) { return GetAsyncKeyState(button) < 0; });
 }
 
 std::optional<std::uint8_t> button_for(UINT message, WPARAM wparam) {
@@ -191,19 +204,23 @@ void PresentationThread::set_display_required(bool required) {
 }
 
 void PresentationThread::set_mouse_control(bool enabled, bool local_cursor, bool builtin_target,
-                                           const MouseBottoms& bottom, bool remote_cursor_shapes) {
+                                           const MouseBottoms& bottom, bool remote_cursor_shapes,
+                                           bool remote_cursor_position) {
     for (std::size_t stream = 0; stream < bottom.size(); ++stream) {
         visible_bottom_[stream].store(bottom[stream] == 0 ? kFullViewerHeight : bottom[stream]);
     }
     {
         const std::scoped_lock lock(cursor_inbox_mutex_);
         const bool accepts_remote_cursor = enabled && local_cursor && remote_cursor_shapes;
-        if (accepts_remote_cursor_ != accepts_remote_cursor) {
+        const bool follows_remote_cursor = accepts_remote_cursor && remote_cursor_position;
+        if (accepts_remote_cursor_ != accepts_remote_cursor ||
+            follows_remote_cursor_.load() != follows_remote_cursor) {
             accepts_remote_cursor_ = accepts_remote_cursor;
             pending_cursor_shape_.reset();
             pending_cursor_position_.reset();
             ++cursor_epoch_;
         }
+        follows_remote_cursor_.store(follows_remote_cursor);
         remote_cursor_shapes_.store(remote_cursor_shapes);
         local_cursor_.store(local_cursor);
         builtin_target_.store(builtin_target);
@@ -251,10 +268,11 @@ void PresentationThread::set_remote_cursor_position(const osplay_cursor_position
     const std::scoped_lock lock(cursor_inbox_mutex_);
     if (!accepts_remote_cursor_ ||
         (pending_cursor_position_ &&
-         position.capture_time_us < pending_cursor_position_->capture_time_us)) {
+         position.capture_time_us < pending_cursor_position_->position.capture_time_us)) {
         return;
     }
-    pending_cursor_position_ = position;
+    pending_cursor_position_ =
+        RemoteCursorPosition{.position = position, .received = std::chrono::steady_clock::now()};
     post_cursor_update();
 }
 
@@ -267,7 +285,7 @@ void PresentationThread::post_cursor_update() {
 
 void PresentationThread::apply_cursor_updates() {
     std::optional<RemoteCursorShape> shape;
-    std::optional<osplay_cursor_position> position;
+    std::optional<RemoteCursorPosition> position;
     std::uint32_t epoch = 0;
     {
         const std::scoped_lock lock(cursor_inbox_mutex_);
@@ -280,9 +298,10 @@ void PresentationThread::apply_cursor_updates() {
     if (epoch != applied_cursor_epoch_) {
         return;
     }
-    if (position && (!remote_cursor_position_ ||
-                     position->capture_time_us >= remote_cursor_position_->capture_time_us)) {
-        remote_cursor_position_ = position;
+    if (position && (!remote_cursor_position_ || position->position.capture_time_us >=
+                                                     remote_cursor_position_->capture_time_us)) {
+        remote_cursor_position_ = position->position;
+        follow_remote_cursor(position->position, position->received);
     }
     if (shape && (!remote_cursor_shape_id_ || follows_shape(shape->id, *remote_cursor_shape_id_)) &&
         (!unconfirmed_cursor_shape_ || follows_shape(shape->id, unconfirmed_cursor_shape_->id))) {
@@ -305,6 +324,49 @@ void PresentationThread::apply_cursor_updates() {
     update_cursor();
 }
 
+void PresentationThread::follow_remote_cursor(const osplay_cursor_position& position,
+                                              std::chrono::steady_clock::time_point received) {
+    const auto now = std::chrono::steady_clock::now();
+    if (!follows_remote_cursor_.load() || !mouse_enabled_.load() || builtin_window_ != nullptr ||
+        pressed_ != 0 || position.visible == 0 || position.stream_id >= visible_bottom_.size() ||
+        position.x < 0 || position.x > UINT16_MAX || position.y < 0 ||
+        position.y > visible_bottom_[position.stream_id].load() ||
+        now - received > kRemoteCursorFreshness ||
+        now - last_windows_activity_ < kLocalMousePriority) {
+        return;
+    }
+
+    // Let queued hardware moves reach the viewer before moving the cursor in the other direction.
+    // This also keeps at most one synthetic move pending.
+    if ((HIWORD(GetQueueStatus(QS_MOUSEMOVE)) & QS_MOUSEMOVE) != 0 || system_mouse_button_down()) {
+        return;
+    }
+    POINT current{};
+    if (!GetCursorPos(&current) ||
+        (!viewer_windows_.contains(GetForegroundWindow()) && !pointer_event(current))) {
+        return;
+    }
+    const HWND target = window_for_stream(position.stream_id);
+    RECT client{};
+    if (target == nullptr || !IsWindowVisible(target) || !GetClientRect(target, &client) ||
+        client.right <= client.left || client.bottom <= client.top) {
+        return;
+    }
+    POINT point{client.left + client_coordinate(position.x, client.right - client.left),
+                client.top + client_coordinate(position.y, client.bottom - client.top)};
+    RECT clip{};
+    if (!ClientToScreen(target, &point) || WindowFromPoint(point) != target ||
+        !GetClipCursor(&clip) || !PtInRect(&clip, point) ||
+        (current.x == point.x && current.y == point.y) ||
+        applied_cursor_epoch_ != cursor_epoch_.load()) {
+        return;
+    }
+    if (SetCursorPos(point.x, point.y)) {
+        cursor_warp_ = CursorWarp{.point = point, .expires = now + kWarpMessageLifetime};
+        pointer_ = pointer_event(point);
+    }
+}
+
 void PresentationThread::refresh_cursor_epoch() {
     const auto epoch = cursor_epoch_.load();
     if (applied_cursor_epoch_ != epoch) {
@@ -312,6 +374,7 @@ void PresentationThread::refresh_cursor_epoch() {
         unconfirmed_cursor_shape_.reset();
         remote_cursor_shape_id_.reset();
         remote_cursor_position_.reset();
+        cursor_warp_.reset();
         replace_remote_cursor(nullptr);
     }
 }
@@ -618,6 +681,14 @@ bool PresentationThread::handle_mouse(HWND window, UINT message, WPARAM wparam, 
     if (builtin && message == WM_MOUSEMOVE) {
         return true; // relative motion comes from foreground WM_INPUT
     }
+    if (message == WM_MOUSEMOVE && cursor_warp_) {
+        POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+        const auto warp = std::exchange(cursor_warp_, std::nullopt);
+        if (std::chrono::steady_clock::now() <= warp->expires && ClientToScreen(window, &point) &&
+            point.x == warp->point.x && point.y == warp->point.y) {
+            return true; // SetCursorPos moved the Windows cursor to the Mac's existing position.
+        }
+    }
     auto event = pointer_;
     if (!builtin) {
         if (button) {
@@ -633,6 +704,7 @@ bool PresentationThread::handle_mouse(HWND window, UINT message, WPARAM wparam, 
         release_mouse();
         return true;
     }
+    last_windows_activity_ = std::chrono::steady_clock::now();
     if (message == WM_MOUSEMOVE) {
         const auto previous = std::exchange(pointer_, event);
         if (builtin_target_.load() && event->stream_id < visible_bottom_.size() && previous &&

@@ -15,6 +15,17 @@ struct MouseInputTargetTests {
         #expect(target.location(x: UInt16.max, y: 54000, in: bounds)?.x == bounds.maxX - 1)
     }
 
+    @Test("Trackpad coordinates land above the reserved strip in Windows")
+    func mapsBackIntoTheFullViewerWindow() throws {
+        let target = MouseInputTarget(displayID: 1, visibleHeight: 890, fullHeight: 1080)
+        let point = CGPoint(x: bounds.minX + 500, y: bounds.maxY - 1)
+        let position = try #require(target.viewerPosition(of: point, in: bounds))
+        #expect(position.y < CGFloat(UInt16.max))
+        let mapped = try #require(target.location(x: UInt16(position.x), y: UInt16(position.y), in: bounds))
+        #expect(abs(mapped.x - point.x) < 1 && abs(mapped.y - point.y) < 1)
+        #expect(target.viewerPosition(of: CGPoint(x: bounds.minX, y: bounds.maxY + 1), in: bounds) == nil)
+    }
+
     @Test("The whole panel maps inside a display without a reserved area")
     func includesLastPixel() {
         let target = MouseInputTarget(displayID: 1, visibleHeight: 1080, fullHeight: 1080)

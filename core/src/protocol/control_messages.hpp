@@ -91,6 +91,7 @@ inline constexpr std::uint8_t kCapabilityPlaysAudio = 1U << 2U;
 inline constexpr std::uint8_t kCapabilityMouseControl = 1U << 3U;
 inline constexpr std::uint8_t kCapabilityLocalMouseCursor = 1U << 4U;
 inline constexpr std::uint8_t kCapabilityBuiltinMouseTarget = 1U << 5U;
+inline constexpr std::uint8_t kCapabilityMouseCursorPosition = 1U << 6U;
 inline constexpr std::uint8_t kBuiltinMouseTarget = 0xFF;
 inline constexpr int kMaxRelativeMouseDelta = 4096;
 

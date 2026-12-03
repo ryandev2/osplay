@@ -5,6 +5,7 @@ control/hello_host_utf8.bin	control	valid	1	Hello from a macOS host with a UTF-8
 control/handshake_step1.bin	control	valid	2	Noise XX message 1
 control/pairing_accept.bin	control	valid	3	PairingConfirm accepted
 control/capabilities.bin	control	valid	4	Capabilities, H.264, two streams, cursor both ways
+control/capabilities_mouse_cursor_position.bin	control	valid	4	Capabilities of a viewer that synchronizes cursor positions
 control/viewer_monitors_two.bin	control	valid	5	Two lent monitors
 control/stream_config.bin	control	valid	6	StreamConfig 2560x1440 60 Hz High profile
 control/stream_start.bin	control	valid	7	StreamStart stream 1
@@ -64,7 +65,7 @@ malformed/role_swap_accept_reason.bin	control	error	8	acceptance with a reason
 malformed/role_swap_refuse_no_reason.bin	control	error	8	refusal without a reason
 malformed/role_swap_truncated.bin	control	error	3	RoleSwap without its reason
 control/capabilities_plays_audio.bin	control	valid	4	Capabilities of a viewer that plays audio
-malformed/capabilities_unknown_flag.bin	control	error	8	flag bit 6
+malformed/capabilities_unknown_flag.bin	control	error	8	flag bit 7
 control/audio_config.bin	control	valid	21	AudioConfig: Opus stereo, 10 ms, 128 kbps
 control/audio_stop.bin	control	valid	22	AudioStop
 malformed/audio_config_44100.bin	control	error	8	44.1 kHz
@@ -85,6 +86,8 @@ media/video_keyframe_single.bin	media	valid	2	keyframe with SPS/PPS in one fragm
 media/video_middle_fragment.bin	media	valid	2	full middle fragment of three
 media/video_last_fragment.bin	media	valid	2	short last fragment of three
 media/cursor_position.bin	media	valid	3	CursorPosition with negative x
+media/mouse_cursor_position_normalized.bin	media	valid	3	Mouse cursor sync using normalized x and y
+media/mouse_cursor_position_appearance.bin	media	valid	3	Mouse cursor sync updating appearance only
 media/cursor_shape_single.bin	media	valid	4	16x16 shape in one fragment
 media/cursor_shape_first.bin	media	valid	4	first of four fragments of a 32x32 shape
 media/cursor_shape_last.bin	media	valid	4	last of four fragments of a 32x32 shape

@@ -1135,13 +1135,89 @@ TEST(SessionEngine, LocalCursorShapesRequireHostSendAndViewerRender) {
             sim.connect();
             sim.run_for(seconds(1));
             ASSERT_EQ(sim.host.engine.state(), SessionState::Streaming);
-            const auto expected = protocol::kCapabilityLocalMouseCursor |
-                                  (host_sends && viewer_renders ? protocol::kCapabilitySendsCursor
-                                                               : 0);
+            const auto expected =
+                protocol::kCapabilityLocalMouseCursor |
+                (host_sends && viewer_renders ? protocol::kCapabilitySendsCursor : 0);
             EXPECT_EQ(sim.host.transport.mouse_flags, expected);
             EXPECT_EQ(sim.viewer.transport.mouse_flags, expected);
         }
     }
+}
+
+TEST(SessionEngine, MouseCursorPositionRequiresMinorSixAndLocalCursorShapes) {
+    constexpr auto local_cursor =
+        protocol::kCapabilityMouseControl | protocol::kCapabilityLocalMouseCursor;
+    constexpr auto position = protocol::kCapabilityMouseCursorPosition;
+    for (const int unsupported : {0, 1, 2, 3, 4}) {
+        SCOPED_TRACE(unsupported);
+        auto host = host_config();
+        auto viewer = viewer_config();
+        host.capabilities.flags = local_cursor | protocol::kCapabilitySendsCursor | position;
+        viewer.capabilities.flags = local_cursor | protocol::kCapabilityRendersCursor | position;
+        if (unsupported == 1) {
+            host.protocol_minor = 5;
+        } else if (unsupported == 2) {
+            viewer.protocol_minor = 5;
+        } else if (unsupported == 3) {
+            viewer.capabilities.flags &= static_cast<std::uint8_t>(~position);
+        } else if (unsupported == 4) {
+            viewer.capabilities.flags &=
+                static_cast<std::uint8_t>(~protocol::kCapabilityRendersCursor);
+        }
+        Simulation sim(host, viewer);
+        sim.connect();
+        sim.run_for(seconds(1));
+        ASSERT_EQ(sim.viewer.engine.state(), SessionState::Streaming);
+        const auto expected = unsupported == 0 ? position : 0;
+        EXPECT_EQ(sim.host.transport.mouse_flags & position, expected);
+        EXPECT_EQ(sim.viewer.transport.mouse_flags & position, expected);
+        if (unsupported == 1 || unsupported == 2) {
+            EXPECT_EQ(sim.host.observer.viewer_capabilities.flags & position, 0);
+            EXPECT_NE(sim.viewer.transport.mouse_flags & protocol::kCapabilitySendsCursor, 0);
+        }
+    }
+}
+
+TEST(SessionEngine, MouseCursorPositionIsScopedToCurrentGrant) {
+    constexpr auto flags = protocol::kCapabilityMouseControl |
+                           protocol::kCapabilityLocalMouseCursor |
+                           protocol::kCapabilityMouseCursorPosition;
+    auto host = host_config();
+    auto viewer = viewer_config();
+    host.capabilities.flags = flags | protocol::kCapabilitySendsCursor;
+    viewer.capabilities.flags = flags | protocol::kCapabilityRendersCursor;
+    Simulation sim(host, viewer);
+    sim.connect();
+    sim.run_for(seconds(1));
+    ASSERT_EQ(sim.viewer.engine.state(), SessionState::Streaming);
+
+    protocol::CursorPosition position{.stream_id = 0,
+                                      .visible = true,
+                                      .shape_id = 1,
+                                      .x = 0,
+                                      .y = 65535,
+                                      .capture_time_us = 1000};
+    EXPECT_FALSE(sim.host.engine.push_cursor_position(position, sim.network.now).has_value());
+    ASSERT_TRUE(sim.viewer.engine.request_mouse_control(true, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    ASSERT_TRUE(sim.host.engine.set_mouse_control(true, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    ASSERT_TRUE(sim.host.engine.push_cursor_position(position, sim.network.now).has_value());
+    position.x = -1;
+    position.y = -1;
+    position.capture_time_us++;
+    ASSERT_TRUE(sim.host.engine.push_cursor_position(position, sim.network.now).has_value());
+    position.y = 65535;
+    EXPECT_FALSE(sim.host.engine.push_cursor_position(position, sim.network.now).has_value());
+    position.x = 65536;
+    EXPECT_FALSE(sim.host.engine.push_cursor_position(position, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    ASSERT_EQ(sim.viewer.observer.cursor_positions.size(), 2U);
+    EXPECT_EQ(sim.viewer.observer.cursor_positions.front().y, 65535);
+    EXPECT_EQ(sim.viewer.observer.cursor_positions.back().y, -1);
+    ASSERT_TRUE(sim.host.engine.set_mouse_control(false, sim.network.now).has_value());
+    position.x = 2000;
+    EXPECT_FALSE(sim.host.engine.push_cursor_position(position, sim.network.now).has_value());
 }
 
 TEST(SessionEngine, BuiltinMouseTargetRequiresScopeAndEnterThenDropsInFlightEventsOnExit) {

@@ -24,6 +24,7 @@ constexpr std::uint8_t kRoleSwapMinorVersion = 1;
 constexpr std::uint8_t kAudioMinorVersion = 3;
 constexpr std::uint8_t kMouseMinorVersion = 4;
 constexpr std::uint8_t kMouseHandoffMinorVersion = 5;
+constexpr std::uint8_t kMouseCursorPositionMinorVersion = 6;
 constexpr std::uint8_t kMouseHandoffCapabilities =
     protocol::kCapabilityLocalMouseCursor | protocol::kCapabilityBuiltinMouseTarget;
 constexpr unsigned kMaxMouseEventsPerSecond = 500;
@@ -602,6 +603,10 @@ protocol::Capabilities SessionEngine::announced_capabilities() const {
         config_.protocol_minor < kMouseHandoffMinorVersion) {
         capabilities.flags &= static_cast<std::uint8_t>(~kMouseHandoffCapabilities);
     }
+    if (peer_protocol_minor_ < kMouseCursorPositionMinorVersion ||
+        config_.protocol_minor < kMouseCursorPositionMinorVersion) {
+        capabilities.flags &= static_cast<std::uint8_t>(~protocol::kCapabilityMouseCursorPosition);
+    }
     return capabilities;
 }
 
@@ -995,6 +1000,7 @@ std::uint8_t SessionEngine::negotiated_mouse_capabilities() const {
         (sender & protocol::kCapabilitySendsCursor) != 0 &&
         (receiver & protocol::kCapabilityRendersCursor) != 0) {
         negotiated |= protocol::kCapabilitySendsCursor;
+        negotiated |= local & remote & protocol::kCapabilityMouseCursorPosition;
     }
     return negotiated;
 }
@@ -1461,10 +1467,30 @@ Status<Error> SessionEngine::push_cursor_position(const protocol::CursorPosition
         (state_ != SessionState::Streaming && state_ != SessionState::Paused)) {
         return Status<Error>::failure(Error::InvalidState);
     }
+    if (const auto allowed = check_mouse_cursor_position(position); !allowed) {
+        return allowed;
+    }
     const HostStream& stream = *it->second;
     if (stream.started && !stream.paused &&
         !seal_and_send({.sequence = next_sequence_++, .body = position})) {
         log(LogLevel::Error, "Could not send a cursor position");
+    }
+    return Status<Error>::ok();
+}
+
+Status<Error>
+SessionEngine::check_mouse_cursor_position(const protocol::CursorPosition& position) const {
+    if ((negotiated_mouse_capabilities() & protocol::kCapabilityMouseCursorPosition) == 0) {
+        return Status<Error>::ok(); // older cursor streams use signed pixel positions
+    }
+    const bool appearance_only = position.x == -1 && position.y == -1;
+    if (!mouse_granted_ || (mouse_builtin_active_ && !appearance_only)) {
+        return Status<Error>::failure(Error::InvalidState);
+    }
+    constexpr auto edge = std::numeric_limits<std::uint16_t>::max();
+    if (!appearance_only &&
+        (position.x < 0 || position.x > edge || position.y < 0 || position.y > edge)) {
+        return Status<Error>::failure(Error::ValueOutOfRange);
     }
     return Status<Error>::ok();
 }
@@ -1497,7 +1523,8 @@ void SessionEngine::deliver_cursor_shape(const protocol::CursorShapeFragment& fr
 void SessionEngine::deliver_cursor_position(const protocol::CursorPosition& position,
                                             TimePoint now) {
     const auto it = viewer_streams_.find(position.stream_id);
-    if (it == viewer_streams_.end() || !it->second->started) {
+    if (it == viewer_streams_.end() || !it->second->started ||
+        !check_mouse_cursor_position(position)) {
         return;
     }
     ViewerStream& stream = *it->second;

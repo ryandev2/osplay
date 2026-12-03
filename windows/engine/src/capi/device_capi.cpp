@@ -85,6 +85,13 @@ osplay_engine_result osplay_engine_identity(uint8_t* out_public_key, uint8_t* ou
     });
 }
 
+osplay_engine_result osplay_engine_peer_device_id(const uint8_t* public_key,
+                                                  uint8_t* out_device_id) {
+    return osplay_identity_device_id(public_key, out_device_id) == OSPLAY_OK
+               ? OSPLAY_ENGINE_OK
+               : OSPLAY_ENGINE_ERROR_INVALID_ARGUMENT;
+}
+
 osplay_engine_result osplay_engine_peers(osplay_engine_peer* out_peers, size_t capacity,
                                          size_t* out_count) {
     return guarded([&] {

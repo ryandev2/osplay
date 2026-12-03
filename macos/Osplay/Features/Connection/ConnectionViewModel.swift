@@ -681,6 +681,7 @@ final class ConnectionViewModel {
     /// Runs a host session for the viewer that connects (or answers over the cable) on `core`.
     private func startHost(_ core: CoreSession, peer: SessionPeer, usbDeviceID: UInt32?, accessoryID: UInt64?) {
         let settings = dependencies.settings
+        let cursorRouter = cursorRouter
         let session = HostSession(
             core: core,
             policy: { [peer, settings] in
@@ -695,7 +696,7 @@ final class ConnectionViewModel {
             },
             displays: VirtualDisplayLender(provider: dependencies.virtualDisplays), budget: displayBudget,
             captures: dependencies.captures, encoders: dependencies.encoders, permissions: dependencies.permissions,
-            audioCaptures: dependencies.audioCaptures)
+            audioCaptures: dependencies.audioCaptures, nativeCursorLocation: { cursorRouter.latestNativeLocation })
         let connection = HostConnection(
             session: session, peer: peer, usbDeviceID: usbDeviceID, accessoryID: accessoryID)
         hostConnections.append(connection)
@@ -940,8 +941,7 @@ final class ConnectionViewModel {
 
     private func publishViewers() {
         viewers = hostConnections.compactMap(\.viewer)
-        if let windows = hostConnections.first(where: { $0.viewer?.platform == .windows && $0.liveDisplays.count == 3 })
-        {
+        if let windows = hostConnections.first(where: { $0.viewer?.platform == .windows && !$0.liveDisplays.isEmpty }) {
             cursorRouter.update(displays: windows.liveDisplays.sorted { $0.key < $1.key }.map(\.value))
         } else {
             cursorRouter.stop()

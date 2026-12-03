@@ -32,10 +32,18 @@ struct OsplayApp: App {
         let updates = UpdatesViewModel(settings: dependencies.settings, checker: GitHubUpdateChecker())
         _updates = State(initialValue: updates)
         let firstLaunchMenu = FirstLaunchMenu(settings: dependencies.settings, openMenu: MenuWindow.open)
-        onboarding.onClose = { firstLaunchMenu.onboardingClosed() }
+        onboarding.onClose = {
+            firstLaunchMenu.onboardingClosed()
+            if dependencies.settings.extendsAtLaunch && connection.hasScreenRecordingAccess && connection.mode == .off {
+                connection.setMode(.sharing)
+            }
+        }
         AppDelegate.onLaunch = {
             let showsOnboarding = onboardingModel.needsAttention
             if showsOnboarding { onboarding.show() }
+            if !showsOnboarding && dependencies.settings.extendsAtLaunch {
+                connection.setMode(.sharing)
+            }
             firstLaunchMenu.launched(showsOnboarding: showsOnboarding)
             Task { await updates.checkIfDue() }
         }

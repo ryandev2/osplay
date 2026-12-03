@@ -259,6 +259,8 @@ private:
     void handle_audio_stop();
     [[nodiscard]] bool supports_mouse_control() const;
     [[nodiscard]] std::uint8_t negotiated_mouse_capabilities() const;
+    [[nodiscard]] Status<Error>
+    check_mouse_cursor_position(const protocol::CursorPosition& position) const;
     [[nodiscard]] bool supports_builtin_mouse_target() const;
     [[nodiscard]] bool mouse_target_has_active_stream(const protocol::MouseEvent& event) const;
     void handle_mouse_builtin_exit(const protocol::MouseBuiltinExit& exit);

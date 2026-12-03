@@ -6,20 +6,15 @@ using Osplay.App.Interop;
 namespace Osplay.App.Engine;
 
 /// <summary>Bonjour browsing through the engine; events arrive on the dispatcher's thread.</summary>
-internal sealed class EngineBrowser : IAsyncDisposable
+internal sealed class EngineBrowser(Dispatcher dispatcher, Action<DeviceInfo> found, Action<string> lost) : IAsyncDisposable
 {
-    private readonly Dispatcher _dispatcher;
     private GCHandle _self;
     private nint _browser;
 
-    private EngineBrowser(Dispatcher dispatcher) => _dispatcher = dispatcher;
-
-    public event Action<DeviceInfo>? Found;
-    public event Action<string>? Lost;
-
-    public static async Task<(EngineResult Result, EngineBrowser? Browser)> StartAsync(Dispatcher dispatcher)
+    public static async Task<(EngineResult Result, EngineBrowser? Browser)> StartAsync(
+        Dispatcher dispatcher, Action<DeviceInfo> found, Action<string> lost)
     {
-        var created = new EngineBrowser(dispatcher);
+        var created = new EngineBrowser(dispatcher, found, lost);
         created._self = GCHandle.Alloc(created);
         nint context = GCHandle.ToIntPtr(created._self);
         (EngineResult result, nint handle) = await Native.Run(() => StartNative(context)).ConfigureAwait(true);
@@ -69,7 +64,7 @@ internal sealed class EngineBrowser : IAsyncDisposable
             advertisement.ProtocolVersion,
             Utf8.Read(device->Address, NativeSizes.AddressSize),
             device->Port);
-        self._dispatcher.BeginInvoke(() => self.Found?.Invoke(info));
+        self.DispatchFound(info);
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -77,6 +72,10 @@ internal sealed class EngineBrowser : IAsyncDisposable
     {
         var self = (EngineBrowser)GCHandle.FromIntPtr(context).Target!;
         string text = Utf8.Read(label);
-        self._dispatcher.BeginInvoke(() => self.Lost?.Invoke(text));
+        self.DispatchLost(text);
     }
+
+    private void DispatchFound(DeviceInfo info) => dispatcher.BeginInvoke(() => found(info));
+
+    private void DispatchLost(string label) => dispatcher.BeginInvoke(() => lost(label));
 }

@@ -235,7 +235,8 @@ TEST(ControlCodec, AudioAndMouseCapabilitiesAreKnownFlags) {
         .codecs = protocol::kCodecH264AnnexB,
         .max_streams = 1,
         .flags = protocol::kCapabilityPlaysAudio | protocol::kCapabilityMouseControl |
-                 protocol::kCapabilityLocalMouseCursor | protocol::kCapabilityBuiltinMouseTarget,
+                 protocol::kCapabilityLocalMouseCursor | protocol::kCapabilityBuiltinMouseTarget |
+                 protocol::kCapabilityMouseCursorPosition,
         .max_width = 1920,
         .max_height = 1080,
         .max_refresh_hz = 60};
@@ -246,7 +247,7 @@ TEST(ControlCodec, AudioAndMouseCapabilitiesAreKnownFlags) {
     EXPECT_EQ(decoded.value(), capabilities);
 
     auto unknown = std::get<protocol::Capabilities>(capabilities);
-    unknown.flags = 1U << 6U;
+    unknown.flags = 1U << 7U;
     EXPECT_FALSE(protocol::encode_control(unknown).has_value());
 }
 

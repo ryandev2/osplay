@@ -63,7 +63,8 @@ public:
 
     /// A remote grant may arrive on the session's I/O thread.
     void set_mouse_control(bool enabled, bool local_cursor = false, bool builtin_target = false,
-                           const MouseBottoms& bottom = {}, bool remote_cursor_shapes = false);
+                           const MouseBottoms& bottom = {}, bool remote_cursor_shapes = false,
+                           bool remote_cursor_position = false);
     void leave_builtin_from_mac();
     void set_remote_cursor_shape(const osplay_cursor_shape& shape);
     void set_remote_cursor_position(const osplay_cursor_position& position);
@@ -90,6 +91,8 @@ private:
     void update_cursor();
     void post_cursor_update();
     void apply_cursor_updates();
+    void follow_remote_cursor(const osplay_cursor_position& position,
+                              std::chrono::steady_clock::time_point received);
     void refresh_cursor_epoch();
     void replace_remote_cursor(HCURSOR cursor);
     void invoke(const std::function<void()>& task);
@@ -97,6 +100,16 @@ private:
     struct RemoteCursorShape {
         std::uint32_t id;
         CursorImage image;
+    };
+
+    struct RemoteCursorPosition {
+        osplay_cursor_position position;
+        std::chrono::steady_clock::time_point received;
+    };
+
+    struct CursorWarp {
+        POINT point;
+        std::chrono::steady_clock::time_point expires;
     };
 
     Callbacks callbacks_;
@@ -111,9 +124,10 @@ private:
     bool accepts_remote_cursor_ = false;
     bool cursor_update_posted_ = false;
     std::atomic<bool> remote_cursor_shapes_{false};
+    std::atomic<bool> follows_remote_cursor_{false};
     std::atomic<std::uint32_t> cursor_epoch_{0};
     std::optional<RemoteCursorShape> pending_cursor_shape_;
-    std::optional<osplay_cursor_position> pending_cursor_position_;
+    std::optional<RemoteCursorPosition> pending_cursor_position_;
     std::uint32_t applied_cursor_epoch_ = 0;
     std::optional<RemoteCursorShape> unconfirmed_cursor_shape_;
     std::optional<std::uint32_t> remote_cursor_shape_id_;
@@ -124,6 +138,8 @@ private:
     std::optional<osplay_mouse_event> pointer_;
     std::optional<osplay_mouse_event> pending_move_;
     std::chrono::steady_clock::time_point last_move_{};
+    std::chrono::steady_clock::time_point last_windows_activity_{};
+    std::optional<CursorWarp> cursor_warp_;
     HWND builtin_window_ = nullptr;
     std::optional<RECT> builtin_clip_;
     unsigned pressed_ = 0;

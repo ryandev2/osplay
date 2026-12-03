@@ -125,6 +125,7 @@ public:
     [[nodiscard]] Status<Error> leave_builtin_mouse_target();
     [[nodiscard]] bool uses_local_mouse_cursor() const;
     [[nodiscard]] bool uses_mouse_cursor_shapes() const;
+    [[nodiscard]] bool uses_mouse_cursor_position() const;
     [[nodiscard]] bool supports_builtin_mouse_target() const;
     [[nodiscard]] bool allows_builtin_mouse_target() const;
     [[nodiscard]] Status<Error> set_mouse_target_visible_bottom(std::uint8_t stream_id,

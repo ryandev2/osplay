@@ -174,7 +174,7 @@ public struct SessionCapabilities: Sendable, Equatable {
         #if os(macOS)
             flags |= UInt8(
                 OSPLAY_CAPABILITY_LOCAL_MOUSE_CURSOR | OSPLAY_CAPABILITY_BUILTIN_MOUSE_TARGET
-                    | OSPLAY_CAPABILITY_SENDS_CURSOR)
+                    | OSPLAY_CAPABILITY_SENDS_CURSOR | OSPLAY_CAPABILITY_MOUSE_CURSOR_POSITION)
         #endif
         return osplay_capabilities(
             codecs: OSPLAY_CODEC_H264_ANNEX_B, max_streams: UInt8(clamping: maximumStreams), flags: flags,
