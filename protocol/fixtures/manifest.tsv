@@ -64,7 +64,7 @@ malformed/role_swap_accept_reason.bin	control	error	8	acceptance with a reason
 malformed/role_swap_refuse_no_reason.bin	control	error	8	refusal without a reason
 malformed/role_swap_truncated.bin	control	error	3	RoleSwap without its reason
 control/capabilities_plays_audio.bin	control	valid	4	Capabilities of a viewer that plays audio
-malformed/capabilities_unknown_flag.bin	control	error	8	flag bit 3
+malformed/capabilities_unknown_flag.bin	control	error	8	flag bit 4
 control/audio_config.bin	control	valid	21	AudioConfig: Opus stereo, 10 ms, 128 kbps
 control/audio_stop.bin	control	valid	22	AudioStop
 malformed/audio_config_44100.bin	control	error	8	44.1 kHz
@@ -72,6 +72,9 @@ malformed/audio_config_three_channels.bin	control	error	8	three channels
 malformed/audio_config_frame_15ms.bin	control	error	8	15 ms frames
 malformed/audio_config_truncated.bin	control	error	3	AudioConfig without its bitrate
 malformed/audio_stop_trailing.bin	control	error	7	AudioStop with a body
+control/mouse_control_request.bin	control	valid	23	MouseControlRequest: request 9
+control/mouse_control_state.bin	control	valid	24	MouseControlState: grant request 9
+control/mouse_event.bin	control	valid	25	MouseEvent: two scroll axes with signed notches
 media/udp_hello.bin	media	valid	1	UdpHello
 media/video_keyframe_single.bin	media	valid	2	keyframe with SPS/PPS in one fragment
 media/video_middle_fragment.bin	media	valid	2	full middle fragment of three

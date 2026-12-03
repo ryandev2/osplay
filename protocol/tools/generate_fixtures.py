@@ -268,8 +268,8 @@ def fixtures() -> list[tuple[str, str, str, int, str, bytes]]:
          control(0x14, u8(1))),
         ("control/capabilities_plays_audio.bin", "control", v, 0x04, "Capabilities of a viewer that plays audio",
          capabilities(1, 1, 0b100, 3840, 2160, 60)),
-        ("malformed/capabilities_unknown_flag.bin", "control", e, VALUE_OUT_OF_RANGE, "flag bit 3",
-         capabilities(1, 1, 0b1000, 3840, 2160, 60)),
+        ("malformed/capabilities_unknown_flag.bin", "control", e, VALUE_OUT_OF_RANGE, "flag bit 4",
+         capabilities(1, 1, 0b10000, 3840, 2160, 60)),
         ("control/audio_config.bin", "control", v, 0x15, "AudioConfig: Opus stereo, 10 ms, 128 kbps",
          audio_config()),
         ("control/audio_stop.bin", "control", v, 0x16, "AudioStop", control(0x16)),
@@ -283,6 +283,12 @@ def fixtures() -> list[tuple[str, str, str, int, str, bytes]]:
          control(0x15, u8(1) + u8(2) + u16(10_000) + u32(48_000))),
         ("malformed/audio_stop_trailing.bin", "control", e, TRAILING_BYTES, "AudioStop with a body",
          control(0x16, u8(0))),
+        ("control/mouse_control_request.bin", "control", v, 0x17, "MouseControlRequest: request 9",
+         control(0x17, u32(9) + u8(1))),
+        ("control/mouse_control_state.bin", "control", v, 0x18, "MouseControlState: grant request 9",
+         control(0x18, u32(9) + u8(1))),
+        ("control/mouse_event.bin", "control", v, 0x19, "MouseEvent: two scroll axes with signed notches",
+         control(0x19, struct.pack("<IBBHHBhh", 9, 2, 3, 65535, 32768, 0, -2, 3))),
 
         # Media: valid examples of every packet type.
         ("media/udp_hello.bin", "media", v, 0x01, "UdpHello", media(0x01, 0, TOKEN)),

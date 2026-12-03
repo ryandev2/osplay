@@ -1,12 +1,12 @@
 # Osplay wire protocol
 
-Version 1.3. This document is authoritative: `core/src/protocol/` implements it, and
+Version 1.4. This document is authoritative: `core/src/protocol/` implements it, and
 `protocol/tools/generate_fixtures.py` independently encodes the binary fixtures in
 `protocol/fixtures/` from it. Both implementations must agree byte for byte.
 
 ## Conventions
 
-- All integers are **little-endian**, unsigned unless written `i32`.
+- All integers are **little-endian**, unsigned unless written `i16` or `i32`.
 - `bytes[N]` is exactly N bytes; `string` is `u8 length` followed by that many bytes of UTF-8.
 - Strings are at most **64 bytes**, valid UTF-8 (no overlong forms or surrogates) and contain no
   control characters (U+0000–U+001F, U+007F–U+009F).
@@ -54,7 +54,7 @@ Service type `_osplay._tcp`; the SRV record carries the TCP control port. TXT re
 | `id` | device ID: lowercase hex of the first 16 bytes of BLAKE2b-256 over the static public key |
 | `roles` | `host`, `viewer` or `host,viewer` |
 | `os` | `macos`, `windows`, `ipados` or `android` |
-| `pm` | protocol minor version, decimal (`3`); added in 1.2, so a record without it comes from Osplay 0.1 |
+| `pm` | protocol minor version, decimal (`4`); added in 1.2, so a record without it comes from Osplay 0.1 |
 
 Osplay 0.1 (protocol 1.1 and older) refuses the `ipados` and `android` platforms in Hello, so a
 tablet tells the user to update a computer whose record has no `pm` instead of connecting to it.
@@ -99,6 +99,9 @@ messages (4112 with the 16-byte AEAD tag). A control message is:
 | 0x14 | RoleSwap | both | reverse the roles of a running session (minor version 1) |
 | 0x15 | AudioConfig | host → viewer | the host sends sound in this format (minor version 3) |
 | 0x16 | AudioStop | host → viewer | no more sound (minor version 3) |
+| 0x17 | MouseControlRequest | viewer → host | request or cancel mouse control (minor version 4) |
+| 0x18 | MouseControlState | host → viewer | grant, refuse or revoke mouse control (minor version 4) |
+| 0x19 | MouseEvent | viewer → host | mouse input for a currently shared screen (minor version 4) |
 
 Stream IDs are 0–3. Monitor IDs are 0–255 and chosen by the viewer.
 
@@ -108,7 +111,7 @@ Stream IDs are 0–3. Monitor IDs are 0–255 and chosen by the viewer.
 |-------|------|--------|
 | role | u8 | 1 host, 2 viewer |
 | platform | u8 | 1 macOS, 2 Windows, 3 iPadOS, 4 Android (3 and 4 from minor version 2) |
-| protocol_minor | u8 | minor version of the sender (3) |
+| protocol_minor | u8 | minor version of the sender (4) |
 | reserved | u8 | 0 |
 | device_name | string | 1–64 bytes |
 
@@ -133,7 +136,7 @@ Stream IDs are 0–3. Monitor IDs are 0–255 and chosen by the viewer.
 |-------|------|--------|
 | codecs | u32 | bit 0: H.264 Annex B. Other bits reserved. At least one bit set. |
 | max_streams | u8 | 1–4 |
-| flags | u8 | bit 0: sends a cursor stream; bit 1: renders a cursor stream; bit 2: plays audio (minor version 3). Other bits reserved. |
+| flags | u8 | bit 0: sends a cursor stream; bit 1: renders a cursor stream; bit 2: plays audio (minor version 3); bit 3: mouse control (minor version 4). Other bits reserved. |
 | max_width | u16 | 320–16384 |
 | max_height | u16 | 240–16384 |
 | max_refresh_hz | u16 | 24–1000 |
@@ -147,6 +150,9 @@ gets a 4K display streamed at 30 fps.
 
 Peers before minor version 3 refuse a Capabilities message with bit 2 set (Error 5), so a side sets
 "plays audio" only when the peer's Hello carried minor version 3 or later.
+
+A Windows viewer and a Mac host may set bit 3 when both peers know minor version 4.
+Mouse messages require both flags. The flag offers the capability and grants no input authority.
 
 ### 0x05 ViewerMonitors
 
@@ -303,6 +309,35 @@ a new decoder and AudioPacket numbering starts again at 0. See "Audio" under "Se
 ### 0x16 AudioStop
 
 No fields. The host sends no sound until its next AudioConfig.
+
+### 0x17 MouseControlRequest and 0x18 MouseControlState
+
+| Field | Type | Values |
+|-------|------|--------|
+| request_id | u32 | Nonzero ID picked by the viewer for this request |
+| enabled | u8 | 0 cancel/refuse/revoke, 1 request/grant |
+
+A paired Windows viewer requests control only after a stream starts. The Mac host asks its local
+user before granting that request. The host can revoke at any time. A pause, a stopped stream or
+a closed session releases held buttons. Repeated grants for a cancelled request and events from
+prior requests are ignored.
+
+### 0x19 MouseEvent
+
+| Field | Type | Values |
+|-------|------|--------|
+| request_id | u32 | The current granted request ID |
+| stream_id | u8 | An active stream of this viewer |
+| kind | u8 | 0 motion, 1 button down, 2 button up, 3 scroll |
+| x | u16 | Normalized horizontal cursor coordinate in the full presented frame |
+| y | u16 | Normalized vertical cursor coordinate in the full presented frame, from top to bottom |
+| button | u8 | Left, right, middle, extra 1 or extra 2 (0–4) for a button event, otherwise 0 |
+| wheel_x | i16 | Horizontal scroll notches, -120–120, 0 outside scroll events |
+| wheel_y | i16 | Vertical scroll notches, -120–120, 0 outside scroll events |
+
+At least one scroll axis is nonzero for a scroll event. The host discards events outside the
+active grant and revokes it if it receives more than 500 mouse events within its rate window.
+The host maps screen positions to its virtual displays and enforces the visible area.
 
 ## Media channel (UDP)
 
