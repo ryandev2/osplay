@@ -931,12 +931,21 @@ final class ConnectionViewModel {
     }
 
     private func hostConnected(_ connection: HostConnection) {
+        let isFirstStream = !connection.isStreaming
         connection.isStreaming = true
         if let key = connection.peer.key {
             update { () throws(KeyStoreError) in try trust.seen(key) }
         }
         updateSharingStatus()
         updateSwapHotkey()
+        if isFirstStream,
+            let viewer = connection.viewer, viewer.platform == .windows, viewer.playsAudio,
+            let key = connection.peer.key, case .trusted = trust.trust(key),
+            canSendSound, dependencies.audioPermission.access == .granted,
+            !hostConnections.contains(where: { $0.viewer?.soundOn == true })
+        {
+            setSound(viewer, true)
+        }
     }
 
     private func publishViewers() {
