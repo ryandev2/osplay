@@ -47,6 +47,7 @@ struct OsplayApp: App {
             firstLaunchMenu.launched(showsOnboarding: showsOnboarding)
             Task { await updates.checkIfDue() }
         }
+        AppDelegate.onTerminate = connection.saveWindowPlacementsBeforeQuit
         #if DEBUG
             _developerDisplays = State(initialValue: DeveloperDisplaysViewModel(provider: dependencies.virtualDisplays))
             _developerHostTest = State(
@@ -98,10 +99,16 @@ struct OsplayApp: App {
 /// opened again while it runs (as the Windows shell opens its panel).
 final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static var onLaunch: (() -> Void)?
+    @MainActor static var onTerminate: (() -> Void)?
 
     @MainActor
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.onLaunch?()
+    }
+
+    @MainActor
+    func applicationWillTerminate(_ notification: Notification) {
+        Self.onTerminate?()
     }
 
     @MainActor

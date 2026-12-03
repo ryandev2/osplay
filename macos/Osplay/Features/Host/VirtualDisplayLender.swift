@@ -33,14 +33,17 @@ final class VirtualDisplayLender: DisplayLending {
 
     typealias Arrange = @MainActor ([(id: CGDirectDisplayID, origin: CGPoint)]) throws(VirtualDisplayError) -> Void
     private let arrange: Arrange
+    private let willReturn: (CGDirectDisplayID?) -> Void
 
     init(
         provider: any VirtualDisplayProviding, isHiDPI: Bool = Tunables.Host.defaultHiDPI,
-        arrange: @escaping Arrange = DisplayArranger.apply
+        arrange: @escaping Arrange = DisplayArranger.apply,
+        willReturn: @escaping (CGDirectDisplayID?) -> Void = { _ in }
     ) {
         self.provider = provider
         self.isHiDPI = isHiDPI
         self.arrange = arrange
+        self.willReturn = willReturn
     }
 
     func lend(
@@ -80,10 +83,12 @@ final class VirtualDisplayLender: DisplayLending {
 
     func returnDisplay(_ displayID: CGDirectDisplayID) {
         guard let index = handles.firstIndex(where: { $0.displayID == displayID }) else { return }
+        willReturn(displayID)
         handles.remove(at: index).destroy()
     }
 
     func returnAll() {
+        if !handles.isEmpty { willReturn(nil) }
         let lent = handles
         handles = []
         for handle in lent {

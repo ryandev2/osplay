@@ -110,6 +110,7 @@ final class AppSettings {
         hiDPIChoices = Self.load([String: HiDPIChoice].self, from: defaults, forKey: Key.hiDPIChoices) ?? [:]
         rememberedMouseApproval = Self.load(MouseApproval.self, from: defaults, forKey: Key.mouseApproval)
         arrangements = Self.load([String: [ArrangedMonitor]].self, from: defaults, forKey: Key.arrangements) ?? [:]
+        savedWindows = Self.load([String: [String: [WindowPlacement]]].self, from: defaults, forKey: Key.windows) ?? [:]
     }
 
     /// Per paired device (by device ID), where each of its monitors sits next to this Mac.
@@ -123,6 +124,18 @@ final class AppSettings {
 
     func setArrangement(_ arrangement: [ArrangedMonitor], for deviceID: String) {
         arrangements[deviceID] = arrangement.isEmpty ? nil : arrangement
+    }
+
+    @ObservationIgnored private var savedWindows: [String: [String: [WindowPlacement]]]
+
+    func windowPlacements(for deviceID: String) -> [String: [WindowPlacement]] {
+        savedWindows[deviceID] ?? [:]
+    }
+
+    func setWindowPlacements(_ placements: [String: [WindowPlacement]], for deviceID: String) {
+        guard windowPlacements(for: deviceID) != placements else { return }
+        savedWindows[deviceID] = placements.isEmpty ? nil : placements
+        save(savedWindows, forKey: Key.windows)
     }
 
     func hiDPIChoice(for deviceID: String) -> HiDPIChoice {
@@ -164,6 +177,7 @@ final class AppSettings {
         static let shownMenu = "hasShownMenu"
         static let mouseApproval = "rememberedWindowsMouseApproval"
         static let arrangements = "displayArrangements"
+        static let windows = "windowsDisplayWindowPlacements"
         static let excludedDisplays = "excludedViewerDisplays"
         static let checksForUpdates = "checksForUpdates"
         static let lastUpdateCheck = "lastUpdateCheck"

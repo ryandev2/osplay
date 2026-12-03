@@ -62,12 +62,17 @@ final class ConnectionViewModel {
         var liveDisplays: [UInt8: CGDirectDisplayID] = [:]
         var deviceID: String?
         var tasks: [Task<Void, Never>] = []
+        let windowPlacement: WindowsWindowPlacement
 
-        init(session: HostSession, peer: SessionPeer, usbDeviceID: UInt32?, accessoryID: UInt64?) {
+        init(
+            session: HostSession, peer: SessionPeer, usbDeviceID: UInt32?, accessoryID: UInt64?,
+            windowPlacement: WindowsWindowPlacement
+        ) {
             self.session = session
             self.peer = peer
             self.usbDeviceID = usbDeviceID
             self.accessoryID = accessoryID
+            self.windowPlacement = windowPlacement
         }
 
         /// The session listening on the network for the next viewer.
@@ -438,7 +443,7 @@ final class ConnectionViewModel {
         guard let requested = mouseControlRequest, requested.id == connection.id,
             canAcceptWindowsMouse, remoteMouse.hasPermission
         else { return }
-        let rememberedDeviceID = remember ? pairedMouseDeviceID(connection) : nil
+        let rememberedDeviceID = remember ? pairedDeviceID(connection) : nil
         clearMouseControl(connection.id)
         mouseControlViewer = requested
         mouseUsesBuiltInDisplay = includesBuiltInDisplay
@@ -455,7 +460,7 @@ final class ConnectionViewModel {
         }
     }
 
-    private func pairedMouseDeviceID(_ connection: HostConnection) -> String? {
+    private func pairedDeviceID(_ connection: HostConnection) -> String? {
         guard let key = connection.peer.key, case .trusted = trust.trust(key) else { return nil }
         return DeviceIdentity.deviceID(publicKey: key)
     }
@@ -495,7 +500,7 @@ final class ConnectionViewModel {
         mouseNeedsAccessibility = false
         mouseControlRequest = viewer
         mouseRequestSupportsBuiltInDisplay = supportsBuiltInDisplay
-        let deviceID = pairedMouseDeviceID(connection)
+        let deviceID = pairedDeviceID(connection)
         let savedApproval = dependencies.settings.rememberedMouseApproval
         let approval = savedApproval.flatMap { $0.deviceID == deviceID ? $0 : nil }
         mouseRequestIncludesBuiltInDisplay = approval?.includesBuiltInDisplay ?? true
@@ -696,6 +701,7 @@ final class ConnectionViewModel {
     private func startHost(_ core: CoreSession, peer: SessionPeer, usbDeviceID: UInt32?, accessoryID: UInt64?) {
         let settings = dependencies.settings
         let cursorRouter = cursorRouter
+        let windowPlacement = WindowsWindowPlacement(settings: settings, permissions: dependencies.permissions)
         let session = HostSession(
             core: core,
             policy: { [peer, settings] in
@@ -708,11 +714,14 @@ final class ConnectionViewModel {
                         streamSize: settings.streamSize, rightDisplayBottomInset: settings.rightDisplayBottomInset)
                 }
             },
-            displays: VirtualDisplayLender(provider: dependencies.virtualDisplays), budget: displayBudget,
+            displays: VirtualDisplayLender(provider: dependencies.virtualDisplays, willReturn: { id in
+                if let id { windowPlacement.displayWillBeRemoved(id) } else { windowPlacement.stop() }
+            }), budget: displayBudget,
             captures: dependencies.captures, encoders: dependencies.encoders, permissions: dependencies.permissions,
             audioCaptures: dependencies.audioCaptures, nativeCursorLocation: { cursorRouter.latestNativeLocation })
         let connection = HostConnection(
-            session: session, peer: peer, usbDeviceID: usbDeviceID, accessoryID: accessoryID)
+            session: session, peer: peer, usbDeviceID: usbDeviceID, accessoryID: accessoryID,
+            windowPlacement: windowPlacement)
         hostConnections.append(connection)
         connection.tasks = [
             Task { [weak self] in
@@ -907,6 +916,9 @@ final class ConnectionViewModel {
         case .streaming(let displays):
             rememberArrangement(displays, for: connection)
             connection.viewer?.displayCount = displays.count
+            if connection.viewer?.platform == .windows, let deviceID = pairedDeviceID(connection) {
+                connection.windowPlacement.start(deviceID: deviceID, displays: connection.liveDisplays)
+            }
             publishViewers()
         case .statistics:
             break
@@ -1015,6 +1027,12 @@ final class ConnectionViewModel {
         advertisedPort = nil
         publishViewers()
         unregisterSwapHotkey()
+    }
+
+    func saveWindowPlacementsBeforeQuit() {
+        for connection in hostConnections {
+            connection.windowPlacement.stop()
+        }
     }
 
     // MARK: - Viewing
