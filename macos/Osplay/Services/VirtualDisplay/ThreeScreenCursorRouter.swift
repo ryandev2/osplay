@@ -1,0 +1,144 @@
+import AppKit
+import CoreGraphics
+
+/// Adds vertical cursor crossings to the row above the Mac where Quartz has no shared edge.
+@MainActor
+final class ThreeScreenCursorRouter {
+    private var displayIDs: [CGDirectDisplayID] = []
+    private var localMonitor: Any?
+    private var globalMonitor: Any?
+    private var previousLocation: CGPoint?
+    private var ignoreEventsThrough: CGEventTimestamp = 0
+
+    func update(displays: [CGDirectDisplayID]) {
+        guard displays.count == 3, Set(displays).count == 3 else {
+            stop()
+            return
+        }
+        if displays != displayIDs {
+            displayIDs = displays
+            previousLocation = CGEvent(source: nil)?.location
+            ignoreEventsThrough = 0
+        }
+        // The global monitor does not receive events delivered to Osplay's own windows.
+        if globalMonitor == nil {
+            globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+                MainActor.assumeIsolated { self?.route(event) }
+            }
+        }
+        if localMonitor == nil {
+            localMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+                MainActor.assumeIsolated { self?.route(event) }
+                return event
+            }
+        }
+    }
+
+    func stop() {
+        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
+        localMonitor = nil
+        globalMonitor = nil
+        displayIDs = []
+        previousLocation = nil
+        ignoreEventsThrough = 0
+    }
+
+    private func route(_ event: NSEvent) {
+        guard let mouse = event.cgEvent, mouse.timestamp > ignoreEventsThrough else { return }
+        let current = mouse.location
+        let previous = previousLocation
+        previousLocation = current
+        let movement = CGVector(
+            dx: CGFloat(mouse.getIntegerValueField(.mouseEventDeltaX)),
+            dy: CGFloat(mouse.getIntegerValueField(.mouseEventDeltaY)))
+        guard ThreeScreenCursorLayout.isVertical(movement) else { return }
+
+        let mac = CGMainDisplayID()
+        guard CGDisplayIsBuiltin(mac) != 0, displayIDs.allSatisfy({ CGDisplayIsActive($0) != 0 }),
+            let layout = ThreeScreenCursorLayout(mac: CGDisplayBounds(mac), windows: displayIDs.map(CGDisplayBounds)),
+            let destination = layout.destination(from: previous, at: current, movement: movement)
+        else { return }
+
+        // Give any other physical display attached along this edge its native transition.
+        let justPastEdge = CGPoint(x: current.x, y: layout.macTop + (movement.dy > 0 ? 1 : -1))
+        var adjacent: CGDirectDisplayID = 0
+        var count: UInt32 = 0
+        if CGGetDisplaysWithPoint(justPastEdge, 1, &adjacent, &count) == .success, count > 0,
+            adjacent != mac, !displayIDs.contains(adjacent)
+        {
+            return
+        }
+
+        guard CGWarpMouseCursorPosition(destination) == .success else { return }
+        previousLocation = destination
+        // Mouse events already queued before the warp can still refer to the old screen.
+        ignoreEventsThrough = DispatchTime.now().uptimeNanoseconds
+    }
+}
+
+/// All coordinates are Quartz display points (top left origin, y increases downwards).
+struct ThreeScreenCursorLayout {
+    private static let edgeTolerance: CGFloat = 1
+    private static let landingInset: CGFloat = 3
+
+    private let mac: CGRect
+    private let windows: [CGRect]
+    var macTop: CGFloat { mac.minY }
+
+    init?(mac: CGRect, windows: [CGRect]) {
+        let row = windows.sorted { $0.minX < $1.minX }
+        guard row.count == 3, !mac.isEmpty, !mac.isInfinite,
+            row.allSatisfy({ !$0.isEmpty && !$0.isInfinite && abs($0.maxY - mac.minY) <= Self.edgeTolerance }),
+            abs(row[0].maxX - row[1].minX) <= Self.edgeTolerance,
+            abs(row[1].maxX - row[2].minX) <= Self.edgeTolerance,
+            abs(row[1].midX - mac.midX) <= DisplayLayout.alignmentSnap
+        else { return nil }
+        self.mac = mac
+        self.windows = row
+    }
+
+    static func isVertical(_ movement: CGVector) -> Bool {
+        movement.dy != 0 && abs(movement.dy) >= abs(movement.dx)
+    }
+
+    func destination(from previous: CGPoint?, at current: CGPoint, movement: CGVector) -> CGPoint? {
+        guard Self.isVertical(movement) else { return nil }
+        let middle = windows[1]
+        if movement.dy < 0 {
+            if mac.contains(current), current.y - mac.minY <= Self.edgeTolerance,
+                !Self.spans(middle, x: current.x)
+            {
+                return Self.landing(at: current.x, inside: middle, fromTop: false)
+            }
+            // If the Mac is wider than the middle display, Quartz can cross into a side display.
+            if let previous, mac.contains(previous), windows.contains(where: { $0.contains(current) }),
+                !middle.contains(current)
+            {
+                return Self.landing(at: current.x, inside: middle, fromTop: false)
+            }
+        } else if let index = windows.firstIndex(where: { $0.contains(current) }) {
+            let source = windows[index]
+            guard source.maxY - current.y <= Self.edgeTolerance, !Self.spans(mac, x: current.x),
+                previous.map(source.contains) ?? true
+            else { return nil }
+
+            let fraction = (current.x - source.minX) / source.width
+            let macSectionWidth = mac.width / 3
+            let x = mac.minX + (CGFloat(index) + fraction) * macSectionWidth
+            return Self.landing(at: x, inside: mac, fromTop: true)
+        }
+        return nil
+    }
+
+    private static func spans(_ display: CGRect, x: CGFloat) -> Bool {
+        x >= display.minX && x < display.maxX
+    }
+
+    private static func landing(at x: CGFloat, inside display: CGRect, fromTop: Bool) -> CGPoint {
+        let inset = min(landingInset, display.width / 2, display.height / 2)
+        return CGPoint(
+            x: min(max(x, display.minX + inset), display.maxX - inset),
+            y: fromTop ? display.minY + inset : display.maxY - inset)
+    }
+}

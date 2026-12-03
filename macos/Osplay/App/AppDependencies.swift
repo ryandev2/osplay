@@ -29,7 +29,7 @@ final class AppDependencies {
         presenters: any FramePresenterMaking = SampleBufferPresenterFactory(),
         power: any PowerAssertionManaging = SystemPower(),
         hotkeys: any HotkeyRegistering = CarbonHotkeys(),
-        keyStore: any KeyStoring = KeychainKeyStore(),
+        keyStore: any KeyStoring = KeychainKeyStore(service: "com.ryandev2.osplay"),
         discovery: any PeerDiscovering = DNSServiceDiscovery(),
         usbDevices: any USBDeviceWatching = CoreUSBDevices(),
         androidAccessories: any AndroidAccessoryWatching = IOKitAndroidAccessories(),

@@ -39,7 +39,7 @@ targets:
         product: CoreBridge
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.akinalpfdn.osplay
+        PRODUCT_BUNDLE_IDENTIFIER: com.ryandev2.osplay
         PRODUCT_NAME: Osplay
         INFOPLIST_FILE: Osplay/Resources/Info.plist
         SWIFT_OBJC_BRIDGING_HEADER: Osplay/Services/VirtualDisplay/CGVirtualDisplayPrivate.h

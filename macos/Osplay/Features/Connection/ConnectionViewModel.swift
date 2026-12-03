@@ -120,6 +120,7 @@ final class ConnectionViewModel {
     private var modeTask: Task<Void, Never>?
     /// The virtual displays every viewer of this Mac shares.
     private let displayBudget = DisplayBudget()
+    private let cursorRouter = ThreeScreenCursorRouter()
     private var hostConnections: [HostConnection] = []
     private var advertising: (any Advertising)?
     /// While sharing: the iPads on the USB cable, and the pauses before one is tried again.
@@ -725,6 +726,12 @@ final class ConnectionViewModel {
 
     private func publishViewers() {
         viewers = hostConnections.compactMap(\.viewer)
+        if let windows = hostConnections.first(where: { $0.viewer?.platform == .windows && $0.liveDisplays.count == 3 })
+        {
+            cursorRouter.update(displays: windows.liveDisplays.sorted { $0.key < $1.key }.map(\.value))
+        } else {
+            cursorRouter.stop()
+        }
     }
 
     private func updateSharingStatus() {
