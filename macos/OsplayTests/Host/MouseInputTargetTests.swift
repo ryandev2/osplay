@@ -21,3 +21,27 @@ struct MouseInputTargetTests {
         #expect(target.location(x: UInt16.max, y: UInt16.max, in: bounds) == CGPoint(x: 3779, y: -191))
     }
 }
+
+@MainActor
+@Suite("Windows mouse events on macOS")
+struct RemoteMouseEventTests {
+    @Test("Middle button preserves its number on press and release")
+    func preservesMiddleButton() throws {
+        for down in [true, false] {
+            let event = try #require(
+                RemoteMouseInput.buttonEvent(source: nil, button: 2, down: down, at: .zero, count: 1))
+            #expect(event.type == (down ? .otherMouseDown : .otherMouseUp))
+            #expect(event.getIntegerValueField(.mouseEventButtonNumber) == Int64(CGMouseButton.center.rawValue))
+        }
+    }
+
+    @Test("Wheel notches become three lines at the remote pointer's exact location")
+    func scrollsAtPointer() throws {
+        let point = CGPoint(x: 1700, y: -240)
+        let event = try #require(RemoteMouseInput.scrollEvent(source: nil, at: point, wheelX: 2, wheelY: -1))
+        #expect(event.type == .scrollWheel)
+        #expect(event.location == point)
+        #expect(event.getIntegerValueField(.scrollWheelEventDeltaAxis1) == -3)
+        #expect(event.getIntegerValueField(.scrollWheelEventDeltaAxis2) == -6)
+    }
+}

@@ -20,22 +20,24 @@ struct SystemCursorImage: Sendable, Equatable {
 
         let size = cursor.image.size
         guard size.width > 0, size.height > 0 else { return nil }
-        return Self(
-            image: image,
-            hotspot: CGPoint(
-                x: cursor.hotSpot.x * CGFloat(image.width) / size.width,
-                y: cursor.hotSpot.y * CGFloat(image.height) / size.height))
+        return Self(image: image, hotspot: cursor.hotSpot, logicalSize: size)
     }
 
-    init?(image: CGImage, hotspot: CGPoint) {
-        guard image.width > 0, image.height > 0, hotspot.x.isFinite, hotspot.y.isFinite else { return nil }
-        let scale = min(1, 256 / CGFloat(max(image.width, image.height)))
-        let width = max(1, Int((CGFloat(image.width) * scale).rounded()))
-        let height = max(1, Int((CGFloat(image.height) * scale).rounded()))
+    init?(image: CGImage, hotspot: CGPoint, logicalSize: CGSize? = nil) {
+        let size = logicalSize ?? CGSize(width: image.width, height: image.height)
+        guard image.width > 0, image.height > 0, size.width > 0, size.height > 0,
+            size.width.isFinite, size.height.isFinite, hotspot.x.isFinite, hotspot.y.isFinite
+        else { return nil }
+        // WindowServer can return a Retina bitmap for a cursor whose logical size is smaller.
+        let scale = min(1, 256 / max(size.width, size.height))
+        let width = max(1, Int((size.width * scale).rounded()))
+        let height = max(1, Int((size.height * scale).rounded()))
         self.width = width
         self.height = height
-        hotspotX = Int(min(CGFloat(width - 1), max(0, (hotspot.x * scale).rounded())))
-        hotspotY = Int(min(CGFloat(height - 1), max(0, (hotspot.y * scale).rounded())))
+        let scaledX = (hotspot.x * CGFloat(width) / size.width).rounded()
+        let scaledY = (hotspot.y * CGFloat(height) / size.height).rounded()
+        hotspotX = Int(min(CGFloat(width - 1), max(0, scaledX)))
+        hotspotY = Int(min(CGFloat(height - 1), max(0, scaledY)))
         let bytesPerRow = width * 4
         let imageBounds = CGRect(x: 0, y: 0, width: width, height: height)
         var pixels = Data(count: bytesPerRow * height)
@@ -47,6 +49,7 @@ struct SystemCursorImage: Sendable, Equatable {
                     bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
                         | CGBitmapInfo.byteOrder32Little.rawValue)
             else { return false }
+            context.interpolationQuality = .high
             context.setBlendMode(.copy)
             context.draw(image, in: imageBounds)
             return true

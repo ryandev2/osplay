@@ -76,14 +76,22 @@ final class RemoteMouseInput {
             press(input.button, at: point)
         case .scroll:
             if lastPoint != point { move(to: point) }
-            let scroll = CGEvent(
-                scrollWheelEvent2Source: source, units: .line, wheelCount: 2,
-                wheel1: Int32(input.wheelY), wheel2: -Int32(input.wheelX), wheel3: 0)
-            post(scroll)
+            post(Self.scrollEvent(source: source, at: point, wheelX: input.wheelX, wheelY: input.wheelY))
         case .buttonUp:
             break
         }
         lastPoint = point
+    }
+
+    static func scrollEvent(source: CGEventSource?, at point: CGPoint, wheelX: Int16, wheelY: Int16) -> CGEvent? {
+        // A wheel notch normally covers three lines. The protocol carries notches, so apply this
+        // here and keep events from older viewers compatible.
+        let linesPerNotch: Int32 = 3
+        let event = CGEvent(
+            scrollWheelEvent2Source: source, units: .line, wheelCount: 2,
+            wheel1: Int32(wheelY) * linesPerNotch, wheel2: -Int32(wheelX) * linesPerNotch, wheel3: 0)
+        event?.location = point
+        return event
     }
 
     func releaseAll() {
@@ -123,16 +131,20 @@ final class RemoteMouseInput {
         let count = isContinuation ? min((clicks?.count ?? 0) + 1, 3) : 1
         clicks = (button, point, now, count)
         held[button] = count
-        postButton(button, down: true, at: point, count: count)
+        post(Self.buttonEvent(source: source, button: button, down: true, at: point, count: count))
     }
 
     private func release(_ button: UInt8, at point: CGPoint?) {
         guard let count = held.removeValue(forKey: button), let point else { return }
-        postButton(button, down: false, at: point, count: count)
+        post(Self.buttonEvent(source: source, button: button, down: false, at: point, count: count))
     }
 
-    private func postButton(_ button: UInt8, down: Bool, at point: CGPoint, count: Int64) {
-        guard let cgButton = CGMouseButton(rawValue: UInt32(button)) else { return }
+    static func buttonEvent(
+        source: CGEventSource?, button: UInt8, down: Bool, at point: CGPoint, count: Int64
+    )
+        -> CGEvent?
+    {
+        guard button <= 4, let cgButton = CGMouseButton(rawValue: UInt32(button)) else { return nil }
         let type: CGEventType
         switch button {
         case 0: type = down ? .leftMouseDown : .leftMouseUp
@@ -143,7 +155,7 @@ final class RemoteMouseInput {
             mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: cgButton)
         event?.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button))
         event?.setIntegerValueField(.mouseEventClickState, value: count)
-        post(event)
+        return event
     }
 
     private func post(_ event: CGEvent?) {

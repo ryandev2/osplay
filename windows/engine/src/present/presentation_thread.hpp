@@ -75,7 +75,8 @@ private:
                                              LPARAM lparam);
     void run(Hotkey hotkey, std::promise<bool> ready);
     [[nodiscard]] std::optional<osplay_mouse_event> pointer_event() const;
-    [[nodiscard]] bool handle_mouse(HWND window, UINT message, WPARAM wparam);
+    [[nodiscard]] std::optional<osplay_mouse_event> pointer_event(POINT point) const;
+    [[nodiscard]] bool handle_mouse(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
     HWND window_for_stream(std::uint8_t stream_id) const;
     [[nodiscard]] std::array<HWND, OSPLAY_MAX_STREAMS> windows_left_to_right() const;
     [[nodiscard]] bool enter_builtin(const osplay_mouse_event& position);

@@ -1,5 +1,7 @@
 #include "present/presentation_thread.hpp"
 
+#include <windowsx.h>
+
 #include <algorithm>
 #include <bit>
 #include <cstddef>
@@ -330,6 +332,10 @@ std::optional<osplay_mouse_event> PresentationThread::pointer_event() const {
     if (!GetCursorPos(&point)) {
         return std::nullopt;
     }
+    return pointer_event(point);
+}
+
+std::optional<osplay_mouse_event> PresentationThread::pointer_event(POINT point) const {
     const HWND target = WindowFromPoint(point);
     const auto stream = viewer_windows_.find(target);
     RECT client{};
@@ -593,7 +599,7 @@ void PresentationThread::update_cursor() {
     }
 }
 
-bool PresentationThread::handle_mouse(HWND window, UINT message, WPARAM wparam) {
+bool PresentationThread::handle_mouse(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
     if (message == WM_CAPTURECHANGED || message == WM_CANCELMODE || message == WM_KILLFOCUS ||
         message == WM_MOUSELEAVE) {
         if (builtin_window_ == window && message != WM_MOUSELEAVE) {
@@ -612,7 +618,17 @@ bool PresentationThread::handle_mouse(HWND window, UINT message, WPARAM wparam) 
     if (builtin && message == WM_MOUSEMOVE) {
         return true; // relative motion comes from foreground WM_INPUT
     }
-    auto event = builtin ? pointer_ : pointer_event();
+    auto event = pointer_;
+    if (!builtin) {
+        if (button) {
+            // Mouse messages can be queued while the real pointer moves. Click where the button
+            // was pressed or released, rather than at whatever point GetCursorPos now reports.
+            POINT clicked{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+            event = ClientToScreen(window, &clicked) ? pointer_event(clicked) : std::nullopt;
+        } else {
+            event = pointer_event();
+        }
+    }
     if (!event) {
         release_mouse();
         return true;
@@ -644,8 +660,12 @@ bool PresentationThread::handle_mouse(HWND window, UINT message, WPARAM wparam) 
     event->button = *button;
     if (is_button_down(message)) {
         pressed_ |= 1U << *button;
-        SetCapture(window); // only during a pressed button over a viewer window
-        if (GetCapture() != window) {
+        // Keep capture on the original viewer until the last release. Transferring it between
+        // viewers during a multi-button click generates a synchronous WM_CAPTURECHANGED.
+        if (!viewer_windows_.contains(GetCapture())) {
+            SetCapture(window);
+        }
+        if (!viewer_windows_.contains(GetCapture())) {
             TRACKMOUSEEVENT track{sizeof(TRACKMOUSEEVENT), TME_LEAVE, window, 0};
             TrackMouseEvent(&track);
         }
@@ -814,7 +834,7 @@ LRESULT CALLBACK PresentationThread::viewer_procedure(HWND window, UINT message,
     if (message == WM_CLOSE) {
         return 0; // viewer windows are closed by the session, not by Alt+F4
     }
-    if (self != nullptr && self->handle_mouse(window, message, wparam)) {
+    if (self != nullptr && self->handle_mouse(window, message, wparam, lparam)) {
         return message == WM_XBUTTONDOWN || message == WM_XBUTTONUP ? TRUE : 0;
     }
     return DefWindowProcW(window, message, wparam, lparam);
