@@ -1,6 +1,7 @@
 import AppKit
 import CoreBridge
 import Foundation
+import Network
 import Observation
 
 /// Temporary connection controls (DEVPLAN Phase 10; Phase 11 builds the final UI on top): share
@@ -161,13 +162,27 @@ final class ConnectionViewModel {
     /// This Mac closed the session itself (sleep, display change) and resumes it afterwards.
     private var resumesAfterClose = false
     @ObservationIgnored private var systemObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private let networkMonitor = NWPathMonitor()
+    private var networkUse = NetworkUseGate()
+    private var deferredMode: Mode?
+
+    var networkWarning: NetworkUseGate.Cost? {
+        deferredMode != nil && networkUse.needsConfirmation ? networkUse.cost : nil
+    }
 
     init(dependencies: AppDependencies, deviceName: String = Host.current().localizedName ?? "Mac") {
         self.dependencies = dependencies
         self.deviceName = deviceName
         trust = PeerTrustCache(store: dependencies.keyStore)
         observeSystem()
+        networkMonitor.pathUpdateHandler = { [weak self] path in
+            let cost = NetworkUseGate.Cost(path: path)
+            Task { @MainActor [weak self] in self?.updateNetworkCost(cost) }
+        }
+        networkMonitor.start(queue: DispatchQueue(label: "com.ryandev2.osplay.network-cost"))
     }
+
+    deinit { networkMonitor.cancel() }
 
     /// This Mac's name as other computers see it (hidden in diagnostics).
     var localName: String { deviceName }
@@ -198,6 +213,41 @@ final class ConnectionViewModel {
     }
 
     func setMode(_ newMode: Mode) {
+        if newMode == .off {
+            deferredMode = nil
+            networkUse.resetConsent()
+        } else if !networkUse.canStart {
+            deferredMode = newMode
+            return
+        }
+        deferredMode = nil
+        applyMode(newMode)
+    }
+
+    func confirmNetworkUse() {
+        guard let deferredMode, networkUse.needsConfirmation else { return }
+        networkUse.confirm()
+        setMode(deferredMode)
+    }
+
+    func updateNetworkCost(_ cost: NetworkUseGate.Cost) {
+        let previousCost = networkUse.cost
+        guard networkUse.update(cost) else { return }
+        if networkUse.needsConfirmation, mode != .off {
+            deferredMode = mode
+            applyMode(.off)
+            MenuWindow.open()
+        } else if let deferredMode, cost != .offline, networkUse.canStart {
+            setMode(deferredMode)
+        } else if deferredMode != nil, networkUse.needsConfirmation {
+            MenuWindow.open()
+        } else if let deferredMode, cost == .offline, previousCost == .unknown {
+            // An offline Mac can still start a USB session. It must opt in if a hotspot appears.
+            setMode(deferredMode)
+        }
+    }
+
+    private func applyMode(_ newMode: Mode) {
         guard newMode != mode else { return }
         stopAll()
         mode = newMode
@@ -213,7 +263,7 @@ final class ConnectionViewModel {
     }
 
     func connect(to device: DiscoveredDevice) {
-        guard viewer == nil, let identity = prepare() else { return }
+        guard mode == .viewing, networkUse.canStart, viewer == nil, let identity = prepare() else { return }
         guard device.advertisement.protocolVersion == Advertisement.protocolVersion else {
             error = .incompatible
             return
@@ -1035,7 +1085,7 @@ final class ConnectionViewModel {
         guard let swap = pendingSwap else { return }
         pendingSwap = nil
         setMode(swap.role)
-        guard swap.role == .viewing else { return }
+        guard mode == .viewing, swap.role == .viewing else { return }
         status = .swapping(peer: swap.peerName)
         awaitHost(swap.peerDeviceID, timeout: Tunables.Connection.swapReconnectTimeout) { [weak self] in
             self?.error = .roleSwapPeerNotFound

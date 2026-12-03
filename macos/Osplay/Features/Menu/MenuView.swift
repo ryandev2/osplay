@@ -22,7 +22,13 @@ struct MenuView: View {
             if needsPermissions {
                 PermissionsBanner(open: openOnboarding)
             }
-            RoleCards(connection: connection)
+            if let warning = connection.networkWarning {
+                NetworkUseWarning(
+                    cost: warning, confirm: connection.confirmNetworkUse,
+                    cancel: { connection.setMode(.off) })
+            } else {
+                RoleCards(connection: connection)
+            }
 
             switch connection.mode {
             case .off:
@@ -109,6 +115,33 @@ private struct MenuHeader: View {
         case .swapping(let peer): "connection.status.swapping \(peer)"
         case .reconnecting(let peer): "connection.status.reconnecting \(peer)"
         }
+    }
+}
+
+private struct NetworkUseWarning: View {
+    let cost: NetworkUseGate.Cost
+    let confirm: () -> Void
+    let cancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+            Label(
+                cost == .hotspot ? "menu.network.hotspot" : "menu.network.lowDataMode",
+                systemImage: "exclamationmark.triangle"
+            )
+            .font(Theme.Typography.rowTitle)
+            Text("menu.network.question")
+                .foregroundStyle(Theme.Colors.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("menu.network.cancel", action: cancel)
+                    .keyboardShortcut(.cancelAction)
+                Button("menu.network.continue", action: confirm)
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+        .accessibilityElement(children: .contain)
     }
 }
 
