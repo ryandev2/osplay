@@ -191,14 +191,14 @@ TEST(ControlCodec, EncoderRefusesWhatTheDecoderWouldReject) {
               Error::ValueOutOfRange);
 }
 
-TEST(ControlCodec, ThePlaysAudioCapabilityIsAKnownFlag) {
-    const ControlMessage capabilities =
-        protocol::Capabilities{.codecs = protocol::kCodecH264AnnexB,
-                               .max_streams = 1,
-                               .flags = protocol::kCapabilityPlaysAudio,
-                               .max_width = 1920,
-                               .max_height = 1080,
-                               .max_refresh_hz = 60};
+TEST(ControlCodec, AudioAndMouseCapabilitiesAreKnownFlags) {
+    const ControlMessage capabilities = protocol::Capabilities{
+        .codecs = protocol::kCodecH264AnnexB,
+        .max_streams = 1,
+        .flags = protocol::kCapabilityPlaysAudio | protocol::kCapabilityMouseControl,
+        .max_width = 1920,
+        .max_height = 1080,
+        .max_refresh_hz = 60};
     const auto encoded = protocol::encode_control(capabilities);
     ASSERT_TRUE(encoded.has_value());
     const auto decoded = protocol::decode_control(encoded.value());
@@ -206,7 +206,7 @@ TEST(ControlCodec, ThePlaysAudioCapabilityIsAKnownFlag) {
     EXPECT_EQ(decoded.value(), capabilities);
 
     auto unknown = std::get<protocol::Capabilities>(capabilities);
-    unknown.flags = 1U << 3U;
+    unknown.flags = 1U << 4U;
     EXPECT_FALSE(protocol::encode_control(unknown).has_value());
 }
 
