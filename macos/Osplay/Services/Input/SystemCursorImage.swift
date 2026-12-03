@@ -28,13 +28,14 @@ struct SystemCursorImage: Sendable, Equatable {
     }
 
     init?(image: CGImage, hotspot: CGPoint) {
-        width = image.width
-        height = image.height
-        guard (1...256).contains(width), (1...256).contains(height),
-            hotspot.x.isFinite, hotspot.y.isFinite
-        else { return nil }
-        hotspotX = Int(min(CGFloat(width - 1), max(0, hotspot.x.rounded())))
-        hotspotY = Int(min(CGFloat(height - 1), max(0, hotspot.y.rounded())))
+        guard image.width > 0, image.height > 0, hotspot.x.isFinite, hotspot.y.isFinite else { return nil }
+        let scale = min(1, 256 / CGFloat(max(image.width, image.height)))
+        let width = max(1, Int((CGFloat(image.width) * scale).rounded()))
+        let height = max(1, Int((CGFloat(image.height) * scale).rounded()))
+        self.width = width
+        self.height = height
+        hotspotX = Int(min(CGFloat(width - 1), max(0, (hotspot.x * scale).rounded())))
+        hotspotY = Int(min(CGFloat(height - 1), max(0, (hotspot.y * scale).rounded())))
         let bytesPerRow = width * 4
         let imageBounds = CGRect(x: 0, y: 0, width: width, height: height)
         var pixels = Data(count: bytesPerRow * height)
