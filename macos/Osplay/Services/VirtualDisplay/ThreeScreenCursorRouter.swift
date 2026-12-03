@@ -61,7 +61,7 @@ final class ThreeScreenCursorRouter {
         else { return }
 
         // Give any other physical display attached along this edge its native transition.
-        let justPastEdge = CGPoint(x: current.x, y: layout.macTop + (movement.dy > 0 ? 1 : -1))
+        let justPastEdge = layout.pointPastEdge(at: current, movement: movement)
         var adjacent: CGDirectDisplayID = 0
         var count: UInt32 = 0
         if CGGetDisplaysWithPoint(justPastEdge, 1, &adjacent, &count) == .success, count > 0,
@@ -84,12 +84,16 @@ struct ThreeScreenCursorLayout {
 
     private let mac: CGRect
     private let windows: [CGRect]
-    var macTop: CGFloat { mac.minY }
 
     init?(mac: CGRect, windows: [CGRect]) {
         let row = windows.sorted { $0.minX < $1.minX }
         guard row.count == 3, !mac.isEmpty, !mac.isInfinite,
-            row.allSatisfy({ !$0.isEmpty && !$0.isInfinite && abs($0.maxY - mac.minY) <= Self.edgeTolerance }),
+            row.allSatisfy({ !$0.isEmpty && !$0.isInfinite }),
+            abs(row[1].maxY - mac.minY) <= Self.edgeTolerance,
+            [row[0], row[2]].allSatisfy({ side in
+                abs(side.minY - row[1].minY) <= Self.edgeTolerance
+                    || abs(side.maxY - mac.minY) <= Self.edgeTolerance
+            }),
             abs(row[0].maxX - row[1].minX) <= Self.edgeTolerance,
             abs(row[1].maxX - row[2].minX) <= Self.edgeTolerance,
             abs(row[1].midX - mac.midX) <= DisplayLayout.alignmentSnap
@@ -119,7 +123,8 @@ struct ThreeScreenCursorLayout {
             }
         } else if let index = windows.firstIndex(where: { $0.contains(current) }) {
             let source = windows[index]
-            guard source.maxY - current.y <= Self.edgeTolerance, !Self.spans(mac, x: current.x),
+            let sharesMacEdge = abs(source.maxY - mac.minY) <= Self.edgeTolerance && Self.spans(mac, x: current.x)
+            guard source.maxY - current.y <= Self.edgeTolerance, !sharesMacEdge,
                 previous.map(source.contains) ?? true
             else { return nil }
 
@@ -129,6 +134,14 @@ struct ThreeScreenCursorLayout {
             return Self.landing(at: x, inside: mac, fromTop: true)
         }
         return nil
+    }
+
+    /// Checks for other displays immediately beyond the particular edge where the cursor leaves.
+    func pointPastEdge(at current: CGPoint, movement: CGVector) -> CGPoint {
+        if movement.dy > 0, let source = windows.first(where: { $0.contains(current) }) {
+            return CGPoint(x: current.x, y: source.maxY + 1)
+        }
+        return CGPoint(x: current.x, y: mac.minY - 1)
     }
 
     private static func spans(_ display: CGRect, x: CGFloat) -> Bool {

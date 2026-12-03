@@ -490,7 +490,7 @@ final class ConnectionViewModel {
                     return HostDisplayPolicy(
                         peerID: Data(key), hiDPI: settings.hiDPIChoice(for: deviceID),
                         arrangement: settings.arrangement(for: deviceID), quality: settings.qualityPreset,
-                        streamSize: settings.streamSize)
+                        streamSize: settings.streamSize, rightDisplayBottomInset: settings.rightDisplayBottomInset)
                 }
             },
             displays: VirtualDisplayLender(provider: dependencies.virtualDisplays), budget: displayBudget,

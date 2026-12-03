@@ -15,6 +15,9 @@ struct HostSessionTests {
             id: 7, widthPixels: 1920, heightPixels: 1080, refreshMillihertz: 144_000, physicalWidthMillimeters: 527,
             physicalHeightMillimeters: 296, scalePercent: 100, name: "Right"),
     ]
+    private let thirdMonitor = MonitorDescription(
+        id: 9, widthPixels: 1920, heightPixels: 1080, refreshMillihertz: 165_000, physicalWidthMillimeters: 527,
+        physicalHeightMillimeters: 296, scalePercent: 100, name: "Third")
 
     private struct Harness {
         let core = FakeHostCore()
@@ -25,10 +28,16 @@ struct HostSessionTests {
         let budget = DisplayBudget()
 
         func session(
-            permissions: FakePermissions = FakePermissions(), streamSize: StreamSizePreset = .native
+            permissions: FakePermissions = FakePermissions(), streamSize: StreamSizePreset = .native,
+            rightDisplayBottomInset: Int = 0
         ) -> HostSession {
             HostSession(
-                core: core, policy: { HostDisplayPolicy(peerID: Data("peer".utf8), streamSize: streamSize) },
+                core: core,
+                policy: {
+                    HostDisplayPolicy(
+                        peerID: Data("peer".utf8), streamSize: streamSize,
+                        rightDisplayBottomInset: rightDisplayBottomInset)
+                },
                 displays: lender, budget: budget,
                 captures: captures, encoders: encoders,
                 permissions: permissions, audioCaptures: audio)
@@ -78,6 +87,49 @@ struct HostSessionTests {
         #expect(streams[0].bitrateKbps == QualityPreset.high.bitrateKbps(width: 1280, height: 720, frameRate: 60))
         #expect(harness.lender.lentMonitors.first?.map(\.widthPixels) == [2560, 1920], "displays at full size")
         #expect(harness.captures.captures.map(\.configuration.width) == [1280, 1280])
+        await session.stop()
+        _ = await run.value
+    }
+
+    @Test(
+        "The right Windows desktop is shorter but still streams at the full height",
+        arguments: [StreamSizePreset.native, .hd720])
+    func insetsTheRightWindowsDisplay(streamSize: StreamSizePreset) async throws {
+        let harness = Harness()
+        let session = harness.session(streamSize: streamSize, rightDisplayBottomInset: 190)
+        let run = Task { await session.run() }
+
+        harness.core.emit(.peer(PeerInfo(platform: .windows, protocolMinor: 3, deviceName: "PC")))
+        harness.core.emit(.viewerMonitors(monitors + [thirdMonitor]))
+        try await eventually { harness.captures.captures.count == 3 }
+
+        let streams = try #require(harness.core.configuredStreams.first)
+        let streamHeight = streamSize == .native ? 1080 : 720
+        let contentHeight = streamSize == .native ? 890 : 592
+        #expect(harness.lender.lentMonitors.first?.map(\.heightPixels) == [1440, 1080, 890])
+        #expect(streams.map(\.monitorID) == [3, 7, 9])
+        #expect(streams[2].height == streamHeight)
+        #expect(harness.captures.captures.map(\.configuration.contentHeight) == [nil, nil, contentHeight])
+        #expect(harness.encoders.encoders[2].configuration.height == streamHeight)
+        await session.stop()
+        _ = await run.value
+    }
+
+    @Test(
+        "The inset is inactive for other platforms, two monitors or a zero setting",
+        arguments: [(.macOS, 3, 190), (.windows, 2, 190), (.windows, 3, 0)] as [(PeerPlatform, Int, Int)])
+    func keepsOtherDisplaysFullHeight(platform: PeerPlatform, count: Int, inset: Int) async throws {
+        let harness = Harness()
+        let session = harness.session(rightDisplayBottomInset: inset)
+        let run = Task { await session.run() }
+        let offered = Array((monitors + [thirdMonitor]).prefix(count))
+
+        harness.core.emit(.peer(PeerInfo(platform: platform, protocolMinor: 3, deviceName: "Viewer")))
+        harness.core.emit(.viewerMonitors(offered))
+        try await eventually { harness.captures.captures.count == count }
+
+        #expect(harness.lender.lentMonitors.first?.map(\.heightPixels) == offered.map(\.heightPixels))
+        #expect(harness.captures.captures.allSatisfy { $0.configuration.contentHeight == nil })
         await session.stop()
         _ = await run.value
     }

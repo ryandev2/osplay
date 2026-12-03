@@ -38,7 +38,8 @@ struct DisplayLayoutTests {
             (2, "Right", CGSize(width: 1920, height: 1080)),
         ]
         let row = DisplayLayout.defaultArrangement(for: monitors, main: main.size).map(\.frame)
-        #expect(row.map(\.maxY) == [0, 0, 0])
+        #expect(row.map(\.minY) == [-1440, -1440, -1440])
+        #expect(row[1].maxY == 0)
         #expect(row[0].maxX == row[1].minX)
         #expect(row[1].maxX == row[2].minX)
         #expect(row[1].midX == main.midX)

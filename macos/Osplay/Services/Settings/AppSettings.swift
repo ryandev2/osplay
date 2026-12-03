@@ -9,9 +9,14 @@ final class AppSettings {
         didSet { defaults.set(qualityPreset.rawValue, forKey: Key.qualityPreset) }
     }
 
-    /// The largest size a shared display is streamed at (1080p by default, user decision 2026-10-25).
+    /// The largest size a shared display is streamed at.
     var streamSize: StreamSizePreset {
         didSet { defaults.set(streamSize.rawValue, forKey: Key.streamSize) }
+    }
+
+    /// Physical pixels reserved at the bottom of the third Windows monitor.
+    var rightDisplayBottomInset: Int {
+        didSet { defaults.set(rightDisplayBottomInset, forKey: Key.rightDisplayBottomInset) }
     }
 
     /// Hides and shows the viewer.
@@ -76,6 +81,7 @@ final class AppSettings {
         self.defaults = defaults
         qualityPreset = defaults.string(forKey: Key.qualityPreset).flatMap(QualityPreset.init) ?? .high
         streamSize = defaults.string(forKey: Key.streamSize).flatMap(StreamSizePreset.init) ?? .native
+        rightDisplayBottomInset = min(1000, max(0, defaults.object(forKey: Key.rightDisplayBottomInset) as? Int ?? 190))
         viewerHotkey = Self.load(Hotkey.self, from: defaults, forKey: Key.viewerHotkey) ?? Tunables.Viewer.toggleHotkey
         swapHotkey = Self.load(Hotkey.self, from: defaults, forKey: Key.swapHotkey) ?? Tunables.Viewer.swapHotkey
         statsHotkey = Self.load(Hotkey.self, from: defaults, forKey: Key.statsHotkey) ?? Tunables.Viewer.statsHotkey
@@ -130,6 +136,7 @@ final class AppSettings {
     private enum Key {
         static let qualityPreset = "qualityPreset"
         static let streamSize = "streamSize"
+        static let rightDisplayBottomInset = "rightDisplayBottomInset"
         static let viewerHotkey = "viewerHotkey"
         static let swapHotkey = "swapHotkey"
         static let statsHotkey = "statsHotkey"

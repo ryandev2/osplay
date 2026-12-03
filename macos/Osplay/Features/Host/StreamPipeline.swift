@@ -19,6 +19,7 @@ final class StreamPipeline: @unchecked Sendable {
     private let queue: DispatchQueue
     private let captures: any ScreenCaptureMaking
     private let encoders: any VideoEncoderMaking
+    private let contentHeight: Int?
     private let sink: @Sendable (AccessUnit) -> Void
     private let onFailure: @Sendable (StreamFailure) -> Void
     private var capture: (any ScreenCapturing)?
@@ -32,13 +33,14 @@ final class StreamPipeline: @unchecked Sendable {
 
     init(
         stream: StreamConfiguration, displayID: CGDirectDisplayID, captures: any ScreenCaptureMaking,
-        encoders: any VideoEncoderMaking, sink: @escaping @Sendable (AccessUnit) -> Void,
+        encoders: any VideoEncoderMaking, contentHeight: Int?, sink: @escaping @Sendable (AccessUnit) -> Void,
         onFailure: @escaping @Sendable (StreamFailure) -> Void
     ) {
         self.stream = stream
         self.displayID = displayID
         self.captures = captures
         self.encoders = encoders
+        self.contentHeight = contentHeight
         self.sink = sink
         self.onFailure = onFailure
         queue = DispatchQueue(label: "com.akinalpfdn.osplay.stream\(stream.streamID)", qos: .userInteractive)
@@ -73,7 +75,7 @@ final class StreamPipeline: @unchecked Sendable {
         let capture = captures.makeCapture(
             CaptureConfiguration(
                 displayID: displayID, width: stream.width, height: stream.height, frameRate: stream.refreshRate,
-                showsCursor: stream.cursorMode == .inVideo),
+                showsCursor: stream.cursorMode == .inVideo, contentHeight: contentHeight),
             queue: queue
         ) { [weak self] event in
             self?.handle(event)

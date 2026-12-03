@@ -22,6 +22,17 @@ struct ThreeScreenCursorRouterTests {
                 == CGPoint(x: 750, y: 3))
     }
 
+    @Test("The shortened right display still crosses from its visible bottom edge")
+    func shortenedRightDisplay() throws {
+        let shortened = CGRect(x: 950, y: -700, width: 1000, height: 510)
+        let layout = try #require(ThreeScreenCursorLayout(mac: mac, windows: [left, middle, shortened]))
+        let current = CGPoint(x: 1450, y: -191)
+        let down = CGVector(dx: 0, dy: 3)
+        #expect(
+            layout.destination(from: CGPoint(x: 1450, y: -194), at: current, movement: down) == CGPoint(x: 750, y: 3))
+        #expect(layout.pointPastEdge(at: current, movement: down) == CGPoint(x: 1450, y: -189))
+    }
+
     @Test("Native crossings and sideways movement stay with Quartz")
     func preservesNativeCrossings() throws {
         let layout = try #require(ThreeScreenCursorLayout(mac: mac, windows: [left, middle, right]))

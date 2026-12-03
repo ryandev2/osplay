@@ -13,6 +13,8 @@ final class ScreenCaptureKitCapture: NSObject, ScreenCapturing, @unchecked Senda
     private let queue: DispatchQueue
     private let output: CaptureOutput
     private var stream: SCStream?
+    // SCStreamConfiguration.backgroundColor borrows its CGColor.
+    private static let insetBackgroundColor = CGColor(gray: 0, alpha: 1)
 
     init(_ configuration: CaptureConfiguration, queue: DispatchQueue, output: @escaping CaptureOutput) {
         self.configuration = configuration
@@ -53,6 +55,12 @@ final class ScreenCaptureKitCapture: NSObject, ScreenCapturing, @unchecked Senda
         stream.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
         // Keep desktop sRGB tones through the viewer's BT.709 video-range to sRGB conversion.
         stream.colorSpaceName = CGColorSpace.sRGB
+        if let contentHeight = configuration.contentHeight {
+            stream.destinationRect = CGRect(x: 0, y: 0, width: configuration.width, height: contentHeight)
+            stream.backgroundColor = Self.insetBackgroundColor
+            // The stream and viewport may be rounded independently to even pixel dimensions.
+            stream.preservesAspectRatio = false
+        }
         // A frame that arrives a little early must not be dropped: with an interval of exactly one
         // refresh, display timing jitter makes ScreenCaptureKit skip frames.
         stream.minimumFrameInterval = CMTime(

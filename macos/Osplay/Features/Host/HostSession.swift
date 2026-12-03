@@ -33,6 +33,8 @@ struct HostDisplayPolicy: Sendable {
     var quality: QualityPreset = .high
     /// The developer tools stream at the monitor's size; the app passes the user's setting.
     var streamSize: StreamSizePreset = .native
+    /// Physical pixels reserved at the bottom of the third Windows monitor.
+    var rightDisplayBottomInset: Int = 0
 }
 
 /// Why a host session ended other than by an orderly close.
@@ -86,6 +88,7 @@ actor HostSession {
     private let audioCaptures: any SystemAudioCaptureMaking
     private var audioCapture: (any SystemAudioCapturing)?
     private var viewerPlaysAudio = false
+    private var viewerPlatform: PeerPlatform?
     private let policy: @Sendable () async -> HostDisplayPolicy
     private let budget: DisplayBudget
     private let dump: StreamDump?
@@ -154,6 +157,7 @@ actor HostSession {
                 if budget.isExhausted {
                     refuseBusy()
                 } else {
+                    viewerPlatform = peer.platform
                     eventSink.yield(.peer(peer))
                 }
             case .pairingCode(let code, let key):
@@ -266,22 +270,32 @@ actor HostSession {
         heldDisplays = granted
         let offered = monitors.prefix(granted).map(Self.capped)
         let policy = await policy()
+        let virtualMonitors = Self.insetRightDisplay(
+            offered, by: viewerPlatform == .windows && monitors.count == 3 ? policy.rightDisplayBottomInset : 0)
         let lent: [LentDisplay]
         do {
             lent = try await displays.lend(
-                offered, peerID: policy.peerID, hiDPI: policy.hiDPI, arrangement: policy.arrangement)
+                virtualMonitors, peerID: policy.peerID, hiDPI: policy.hiDPI, arrangement: policy.arrangement)
         } catch {
             end(with: .display(error))
             return
         }
-        let streams = lent.enumerated().map { index, display in
-            Self.streamConfiguration(
-                id: UInt8(index), for: display.monitor, quality: policy.quality, streamSize: policy.streamSize,
+        var streams: [StreamConfiguration] = []
+        for (index, pair) in zip(offered, lent).enumerated() {
+            let (monitor, display) = pair
+            let stream = Self.streamConfiguration(
+                id: UInt8(index), for: monitor, quality: policy.quality, streamSize: policy.streamSize,
                 viewer: viewer)
-        }
-        for (stream, display) in zip(streams, lent) {
+            streams.append(stream)
+            // The viewer still receives a full-monitor frame. Fill its top with the shortened display.
+            let virtualHeight = display.monitor.heightPixels
+            let contentHeight: Int? =
+                virtualHeight < monitor.heightPixels
+                ? (stream.height * virtualHeight / monitor.heightPixels) & ~1
+                : nil
             dump?.prepare(stream)
-            pipelines[stream.streamID] = makePipeline(stream, displayID: display.displayID)
+            pipelines[stream.streamID] = makePipeline(
+                stream, displayID: display.displayID, contentHeight: contentHeight)
         }
         do {
             try core.configureStreams(streams)
@@ -301,11 +315,13 @@ actor HostSession {
         eventSink.yield(.streaming(lent))
     }
 
-    private func makePipeline(_ stream: StreamConfiguration, displayID: CGDirectDisplayID) -> StreamPipeline {
+    private func makePipeline(
+        _ stream: StreamConfiguration, displayID: CGDirectDisplayID, contentHeight: Int?
+    ) -> StreamPipeline {
         let core = core
         let dump = dump
         return StreamPipeline(
-            stream: stream, displayID: displayID, captures: captures, encoders: encoders,
+            stream: stream, displayID: displayID, captures: captures, encoders: encoders, contentHeight: contentHeight,
             sink: { unit in
                 // Fails only once the session is closing; the frame is then of no use.
                 try? core.push(unit)
@@ -360,9 +376,27 @@ actor HostSession {
             name: monitor.name)
     }
 
-    /// The virtual display keeps the monitor's size; the stream is fitted to the size setting and to
-    /// what the viewer decodes (a TV's decoder may stop at 4K30), and the bitrate follows the
-    /// stream's pixels and frame rate.
+    /// Windows offers monitors from left to right. Shorten its third virtual display only when
+    /// the result is still a valid display mode and fits the 4:2:0 capture's two-pixel alignment.
+    private static func insetRightDisplay(_ monitors: [MonitorDescription], by inset: Int) -> [MonitorDescription] {
+        guard monitors.count == 3, inset > 0 else { return monitors }
+        let right = monitors[2]
+        let height = (right.heightPixels - inset) & ~1
+        guard Tunables.VirtualDisplay.pixelHeightRange.contains(height) else { return monitors }
+        let physicalHeight =
+            right.physicalHeightMillimeters == 0
+            ? 0
+            : max(
+                1, (right.physicalHeightMillimeters * height + right.heightPixels / 2) / right.heightPixels)
+        let shortened = MonitorDescription(
+            id: right.id, widthPixels: right.widthPixels, heightPixels: height,
+            refreshMillihertz: right.refreshMillihertz, physicalWidthMillimeters: right.physicalWidthMillimeters,
+            physicalHeightMillimeters: physicalHeight, scalePercent: right.scalePercent, name: right.name)
+        return [monitors[0], monitors[1], shortened]
+    }
+
+    /// Fit the offered monitor's full size into the chosen stream preset and the viewer's decoder
+    /// limits (a TV decoder may stop at 4K30). Bitrate follows the encoded pixels and frame rate.
     static func streamConfiguration(
         id: UInt8, for monitor: MonitorDescription, quality: QualityPreset, streamSize: StreamSizePreset,
         viewer: SessionCapabilities = .unlimited

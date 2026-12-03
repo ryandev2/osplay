@@ -24,6 +24,19 @@ struct ScreenCaptureKitCaptureTests {
         #expect(configuration.queueDepth == Tunables.Capture.queueDepth)
     }
 
+    @Test("A shortened display fills the top of a full-size stream and leaves a black strip")
+    func streamConfigurationWithBottomInset() {
+        let configuration = ScreenCaptureKitCapture.streamConfiguration(
+            CaptureConfiguration(
+                displayID: 7, width: 1920, height: 1080, frameRate: 60, showsCursor: true,
+                contentHeight: 890))
+        #expect(configuration.width == 1920)
+        #expect(configuration.height == 1080)
+        #expect(configuration.destinationRect == CGRect(x: 0, y: 0, width: 1920, height: 890))
+        #expect(configuration.backgroundColor == CGColor(gray: 0, alpha: 1))
+        #expect(!configuration.preservesAspectRatio)
+    }
+
     @Test(
         "Stream errors map to reasons the UI can explain",
         arguments: [

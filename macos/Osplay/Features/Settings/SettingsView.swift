@@ -126,6 +126,17 @@ private struct DisplaySettings: View {
     var body: some View {
         Form {
             Section {
+                Stepper(value: Bindable(viewModel.settings).rightDisplayBottomInset, in: 0...1000, step: 10) {
+                    LabeledContent(
+                        "settings.rightDisplayBottomInset",
+                        value: "settings.rightDisplayBottomInset.pixels \(viewModel.settings.rightDisplayBottomInset)")
+                }
+            } footer: {
+                Text("settings.rightDisplayBottomInset.description")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(Theme.Colors.secondary)
+            }
+            Section {
                 if viewModel.peers.isEmpty {
                     Text("settings.noDevices")
                         .foregroundStyle(Theme.Colors.secondary)

@@ -8,16 +8,18 @@ import VideoToolbox
 /// keyframes only on request, Annex B output with in-band parameter sets.
 final class VideoToolboxEncoder: VideoEncoding, @unchecked Sendable {
     // @unchecked: `session` is set once in init; VTCompressionSession is thread-safe, and
-    // `invalidated` is guarded by `lock`.
+    // `invalidated` and `cadence` are guarded by `lock`.
     private let session: VTCompressionSession
     private let output: EncoderOutput
     private let lock = NSLock()
     private var invalidated = false
+    private var cadence: CongestionFrameCadence
     /// Whether the encoder runs VideoToolbox's low-latency rate control.
     let usesLowLatencyRateControl: Bool
 
     init(_ configuration: EncoderConfiguration, output: @escaping EncoderOutput) throws(VideoEncoderError) {
         self.output = output
+        cadence = CongestionFrameCadence(frameRate: configuration.frameRate, bitrateKbps: configuration.bitrateKbps)
         (session, usesLowLatencyRateControl) = try Self.makeSession(configuration)
         try Self.configure(session, configuration, lowLatency: usesLowLatencyRateControl)
         let status = VTCompressionSessionPrepareToEncodeFrames(session)
@@ -33,6 +35,8 @@ final class VideoToolboxEncoder: VideoEncoding, @unchecked Sendable {
 
     func encode(_ pixelBuffer: CVPixelBuffer, presentationTime: CMTime, forceKeyframe: Bool) throws(VideoEncoderError) {
         guard !isInvalidated else { throw .invalidated }
+        guard lock.withLock({ cadence.shouldEncode(at: presentationTime.seconds, forceKeyframe: forceKeyframe) })
+        else { return }
         let properties: CFDictionary? =
             forceKeyframe ? [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary : nil
         let output = output
@@ -57,9 +61,17 @@ final class VideoToolboxEncoder: VideoEncoding, @unchecked Sendable {
         let bitsPerSecond = kbps * 1000
         let average = VTSessionSetProperty(
             session, key: kVTCompressionPropertyKey_AverageBitRate, value: bitsPerSecond as CFNumber)
-        if average != noErr {
+        guard average == noErr else {
             Log.encoding.error("Encoder rejected bitrate \(kbps) kbps: \(average)")
+            return
         }
+        let expectedRate = lock.withLock { cadence.update(bitrateKbps: kbps) }
+        _ = VTSessionSetProperty(
+            session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: expectedRate as CFNumber)
+        _ = VTSessionSetProperty(
+            session, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality,
+            value: expectedRate > 60 ? kCFBooleanTrue : kCFBooleanFalse)
+
         // Not every encoder supports a data rate limit; the average alone still applies.
         let limits =
             [Double(bitsPerSecond) * Tunables.Encoding.peakBitrateFactor / 8, 1.0] as CFArray
@@ -250,5 +262,38 @@ struct VideoToolboxEncoderFactory: VideoEncoderMaking {
         -> any VideoEncoding
     {
         try VideoToolboxEncoder(configuration, output: output)
+    }
+}
+
+/// Preserves more bits per changed frame when loss feedback cuts the bitrate substantially.
+/// The negotiated refresh rate stays intact; this only skips some inputs before compression.
+struct CongestionFrameCadence {
+    private let frameRate: Double
+    private let bitrateKbps: Int
+    private var targetRate: Double
+    private var nextFrame: Double?
+
+    init(frameRate: Double, bitrateKbps: Int) {
+        self.frameRate = frameRate
+        self.bitrateKbps = bitrateKbps
+        targetRate = frameRate
+    }
+
+    @discardableResult
+    mutating func update(bitrateKbps: Int) -> Double {
+        let fraction = Double(bitrateKbps) / Double(max(1, self.bitrateKbps))
+        targetRate = fraction >= 0.85 ? frameRate : max(min(30, frameRate), frameRate * fraction)
+        if targetRate == frameRate { nextFrame = nil }
+        return targetRate
+    }
+
+    mutating func shouldEncode(at time: Double, forceKeyframe: Bool) -> Bool {
+        guard targetRate < frameRate, time.isFinite else { return true }
+        let interval = 1 / targetRate
+        // Allow sub-millisecond timing jitter without halving the rate at exact integer ratios.
+        let deadline = nextFrame ?? time
+        guard forceKeyframe || time + 0.0005 >= deadline else { return false }
+        nextFrame = forceKeyframe || time >= deadline + interval ? time + interval : deadline + interval
+        return true
     }
 }
