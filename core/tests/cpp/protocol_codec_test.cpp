@@ -90,6 +90,15 @@ std::vector<ControlMessage> boundary_messages() {
                               .sample_rate_hz = 48'000,
                               .bitrate_kbps = 510},
         protocol::AudioStop{},
+        protocol::MouseControlRequest{.request_id = 1, .enabled = true},
+        protocol::MouseControlState{.request_id = 0xFFFF'FFFF, .enabled = false},
+        protocol::MouseEvent{.request_id = 42,
+                             .stream_id = 3,
+                             .kind = protocol::MouseEventKind::Scroll,
+                             .x = 65535,
+                             .y = 0,
+                             .wheel_x = -120,
+                             .wheel_y = 120},
     };
 }
 
@@ -105,6 +114,29 @@ TEST(ControlCodec, BoundaryValuesOfEveryTypeRoundTrip) {
         ASSERT_TRUE(decoded.has_value());
         EXPECT_EQ(decoded.value(), message);
     }
+}
+
+TEST(ControlCodec, RejectsInvalidMouseControlAndEvents) {
+    EXPECT_EQ(protocol::encode_control(protocol::MouseControlRequest{.enabled = true}).error(),
+              Error::ValueOutOfRange);
+    EXPECT_EQ(
+        protocol::encode_control(protocol::MouseEvent{.request_id = 1, .stream_id = 4}).error(),
+        Error::ValueOutOfRange);
+    EXPECT_EQ(protocol::encode_control(
+                  protocol::MouseEvent{
+                      .request_id = 1, .kind = protocol::MouseEventKind::ButtonDown, .button = 5})
+                  .error(),
+              Error::ValueOutOfRange);
+    EXPECT_EQ(protocol::encode_control(
+                  protocol::MouseEvent{
+                      .request_id = 1, .kind = protocol::MouseEventKind::Scroll, .wheel_y = -121})
+                  .error(),
+              Error::ValueOutOfRange);
+    auto state =
+        protocol::encode_control(protocol::MouseControlState{.request_id = 1, .enabled = true});
+    ASSERT_TRUE(state.has_value());
+    state.value().back() = 2;
+    EXPECT_EQ(protocol::decode_control(state.value()).error(), Error::ValueOutOfRange);
 }
 
 TEST(ControlCodec, TabletsSayHelloWithTheirPlatform) {

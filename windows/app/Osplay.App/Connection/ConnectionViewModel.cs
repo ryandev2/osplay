@@ -97,7 +97,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsOff), nameof(IsSharing), nameof(IsViewing))]
+    [NotifyPropertyChangedFor(nameof(IsOff), nameof(IsSharing), nameof(IsViewing), nameof(CanUseWindowsMouse))]
     private ConnectionMode _mode = ConnectionMode.Off;
 
     [ObservableProperty]
@@ -113,6 +113,17 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     /// <summary>Viewer streams are on screen (the hotkey or the tray hides them).</summary>
     [ObservableProperty]
     private bool _isViewerVisible = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MouseControlText))]
+    private ViewerMouseState _mouseControl;
+
+    public string MouseControlText => MouseControl switch
+    {
+        ViewerMouseState.Waiting => Localization.Strings.ViewerMouseWaiting,
+        ViewerMouseState.Active => Localization.Strings.ViewerMouseStop,
+        _ => Localization.Strings.ViewerMouseStart,
+    };
 
     /// <summary>While viewing: the other computer sends its sound to this PC.</summary>
     [ObservableProperty]
@@ -131,7 +142,10 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
 
     /// <summary>Frames flow in the viewer session.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanUseWindowsMouse))]
     private bool _isStreaming;
+
+    public bool CanUseWindowsMouse => IsViewing && IsStreaming;
 
     /// <summary>Exactly one computer is connected and streaming: the roles can be swapped.</summary>
     [ObservableProperty]
@@ -360,6 +374,15 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         if (_viewer is not null)
         {
             await _viewer.SetVisibleAsync(!IsViewerVisible).ConfigureAwait(true);
+        }
+    }
+
+    [RelayCommand]
+    private async Task ToggleMouseControlAsync()
+    {
+        if (CanUseWindowsMouse && _viewer is not null)
+        {
+            await _viewer.ToggleMouseControlAsync().ConfigureAwait(true);
         }
     }
 
@@ -780,9 +803,37 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
             _endedByUser = false;
             Attach(viewer);
             viewer.MonitorsChanged += () => _resumesAfterClose = true;
-            viewer.VisibilityChanged += visible => IsViewerVisible = visible;
+            viewer.VisibilityChanged += visible =>
+            {
+                IsViewerVisible = visible;
+                if (!visible)
+                {
+                    _ = viewer.CancelMouseControlAsync();
+                }
+            };
             viewer.Statistics += OnStatistics;
             viewer.SoundChanged += playing => ReceivesSound = playing;
+            viewer.MouseShortcut += () =>
+            {
+                if (ReferenceEquals(viewer, _viewer))
+                {
+                    _ = ToggleMouseControlAsync();
+                }
+            };
+            viewer.MouseControlChanged += (state, result) =>
+            {
+                if (!ReferenceEquals(viewer, _viewer))
+                {
+                    return;
+                }
+                MouseControl = state;
+                if (result != EngineResult.Ok)
+                {
+                    ErrorMessage = result == EngineResult.PeerTooOld
+                        ? Localization.Strings.ViewerMouseUnavailable
+                        : ErrorMessages.For(result);
+                }
+            };
             await viewer.SetMutedAsync(IsSoundMuted).ConfigureAwait(true);
             IsViewerVisible = true;
             IsSessionActive = true;
@@ -1139,6 +1190,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
             _figures = [];
             _audioFigures = null;
             ReceivesSound = false;
+            MouseControl = ViewerMouseState.Off;
             IsSessionActive = false;
             IsStreaming = false;
             CanSwapRoles = false;
@@ -1365,6 +1417,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         _figures = [];
         _audioFigures = null;
         ReceivesSound = false;
+        MouseControl = ViewerMouseState.Off;
         IsSessionActive = false;
         if (browser is not null)
         {

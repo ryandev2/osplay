@@ -11,6 +11,14 @@
 - The privileged Windows helper cannot be driven by other users or processes outside its
   validated command set.
 
+## Windows mouse control in the Ryan fork
+
+Mouse control requires a separate approval on the Mac for the current paired session. The Windows
+viewer sends mouse events from its own presentation windows. Events are confined to the viewer's
+active virtual displays. Locking the Mac, stopping control or closing the session revokes access
+and releases held buttons. macOS Accessibility is required to apply mouse events. See
+[ADR-0001](adr/0001-forward-windows-mouse-to-mac.md).
+
 ## Summary of the design
 
 - **Handshake:** Noise `XX_25519_ChaChaPoly_BLAKE2b`, implemented in `core` with Monocypher.

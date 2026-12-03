@@ -105,6 +105,14 @@ internal static unsafe partial class NativeMethods
     [UnmanagedCallConv(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
     public static partial EngineResult ViewerSetVisible(nint viewer, byte visible);
 
+    [LibraryImport(_engine, EntryPoint = "osplay_engine_viewer_toggle_mouse_control")]
+    [UnmanagedCallConv(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    public static partial EngineResult ViewerToggleMouseControl(nint viewer);
+
+    [LibraryImport(_engine, EntryPoint = "osplay_engine_viewer_cancel_mouse_control")]
+    [UnmanagedCallConv(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    public static partial EngineResult ViewerCancelMouseControl(nint viewer);
+
     [LibraryImport(_engine, EntryPoint = "osplay_engine_viewer_set_muted")]
     [UnmanagedCallConv(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
     public static partial EngineResult ViewerSetMuted(nint viewer, byte muted);

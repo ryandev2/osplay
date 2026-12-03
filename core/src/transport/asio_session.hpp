@@ -119,6 +119,11 @@ public:
     [[nodiscard]] Status<Error> answer_role_swap(session::RoleSwapAnswer answer);
     [[nodiscard]] Status<Error> start_audio(const protocol::AudioConfig& config);
     [[nodiscard]] Status<Error> stop_audio();
+    [[nodiscard]] Status<Error> request_mouse_control(bool enabled);
+    [[nodiscard]] Status<Error> set_mouse_control(bool enabled);
+    /// Queues a validated event without blocking a window or input callback. Backpressure drops
+    /// mouse moves and revokes control if even a button event could not be preserved.
+    void push_mouse_event(const protocol::MouseEvent& event);
 
     /// Copies the samples and queues them; returns without waiting.
     void push_audio(std::span<const float> samples, std::uint8_t channels,

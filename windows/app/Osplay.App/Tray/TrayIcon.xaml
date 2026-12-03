@@ -48,6 +48,8 @@
             </Style>
           </MenuItem.Style>
         </MenuItem>
+        <MenuItem Header="{Binding Connection.MouseControlText}" Command="{Binding Connection.ToggleMouseControlCommand}"
+                  Visibility="{Binding Connection.CanUseWindowsMouse, Converter={StaticResource Osplay.Converter.BooleanToVisibility}}" />
         <MenuItem Header="{x:Static res:Strings.SwapRoles}" Command="{Binding Connection.SwapRolesCommand}"
                   Visibility="{Binding Connection.CanSwapRoles, Converter={StaticResource Osplay.Converter.BooleanToVisibility}}" />
         <MenuItem Header="{x:Static res:Strings.TrayDisconnect}" Command="{Binding Connection.DisconnectCommand}"

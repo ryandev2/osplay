@@ -958,6 +958,93 @@ TEST(SessionEngine, AViewerThatPlaysNoSoundGetsNone) {
     EXPECT_EQ(started.error(), Error::InvalidState);
 }
 
+TEST(SessionEngine, WindowsMouseRequiresAndLosesPerSessionConsent) {
+    auto host = host_config();
+    auto viewer = viewer_config();
+    host.capabilities.flags |= protocol::kCapabilityMouseControl;
+    viewer.capabilities.flags |= protocol::kCapabilityMouseControl;
+    Simulation sim(host, viewer);
+    sim.connect();
+    sim.run_for(seconds(1));
+    ASSERT_EQ(sim.host.engine.state(), SessionState::Streaming);
+    ASSERT_EQ(sim.viewer.engine.state(), SessionState::Streaming);
+
+    const protocol::MouseEvent move{.stream_id = 0, .x = 100, .y = 200};
+    auto sent = sim.viewer.engine.push_mouse_event(move, sim.network.now);
+    ASSERT_FALSE(sent.has_value());
+    EXPECT_EQ(sent.error(), Error::InvalidState);
+    EXPECT_FALSE(sim.host.engine.set_mouse_control(true, sim.network.now).has_value());
+
+    ASSERT_TRUE(sim.viewer.engine.request_mouse_control(true, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    EXPECT_EQ(sim.host.observer.mouse_requests, std::vector<bool>{true});
+    EXPECT_FALSE(sim.viewer.engine.push_mouse_event(move, sim.network.now).has_value());
+
+    ASSERT_TRUE(sim.host.engine.set_mouse_control(true, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    EXPECT_EQ(sim.viewer.observer.mouse_states, std::vector<bool>{true});
+    EXPECT_FALSE(sim.viewer.engine.push_mouse_event({.stream_id = 3}, sim.network.now).has_value());
+    ASSERT_TRUE(sim.viewer.engine.push_mouse_event(move, sim.network.now).has_value());
+    ASSERT_TRUE(
+        sim.viewer.engine
+            .push_mouse_event(
+                {.stream_id = 0, .kind = protocol::MouseEventKind::ButtonDown, .x = 100, .y = 200},
+                sim.network.now)
+            .has_value());
+    sim.run_for(milliseconds(50));
+    ASSERT_EQ(sim.host.observer.mouse_events.size(), 2U);
+    EXPECT_EQ(sim.host.observer.mouse_events.front().x, 100);
+    EXPECT_EQ(sim.host.observer.mouse_events.back().kind, protocol::MouseEventKind::ButtonDown);
+
+    ASSERT_TRUE(sim.viewer.engine.pause_stream(0, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    EXPECT_EQ(sim.host.observer.mouse_states, (std::vector<bool>{true, false}));
+    EXPECT_EQ(sim.viewer.observer.mouse_states, (std::vector<bool>{true, false}));
+    EXPECT_FALSE(sim.viewer.engine.push_mouse_event(move, sim.network.now).has_value());
+    ASSERT_TRUE(sim.viewer.engine.resume_stream(0, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    EXPECT_FALSE(sim.viewer.engine.push_mouse_event(move, sim.network.now).has_value());
+}
+
+TEST(SessionEngine, MouseCapabilityIsWithheldFromOlderPeers) {
+    auto host = host_config();
+    auto viewer = viewer_config();
+    host.capabilities.flags |= protocol::kCapabilityMouseControl;
+    viewer.capabilities.flags |= protocol::kCapabilityMouseControl;
+    viewer.protocol_minor = 3;
+    Simulation sim(host, viewer);
+    sim.connect();
+    sim.run_for(seconds(1));
+    ASSERT_EQ(sim.host.engine.state(), SessionState::Streaming);
+    EXPECT_EQ(sim.host.observer.viewer_capabilities.flags & protocol::kCapabilityMouseControl, 0);
+    const auto request = sim.viewer.engine.request_mouse_control(true, sim.network.now);
+    ASSERT_FALSE(request.has_value());
+    EXPECT_EQ(request.error(), Error::UnsupportedVersion);
+    EXPECT_TRUE(sim.host.observer.mouse_requests.empty());
+}
+
+TEST(SessionEngine, MouseFloodRevokesTheGrantAndTriggersButtonCleanup) {
+    auto host = host_config();
+    auto viewer = viewer_config();
+    host.capabilities.flags |= protocol::kCapabilityMouseControl;
+    viewer.capabilities.flags |= protocol::kCapabilityMouseControl;
+    Simulation sim(host, viewer);
+    sim.connect();
+    sim.run_for(seconds(1));
+    ASSERT_TRUE(sim.viewer.engine.request_mouse_control(true, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    ASSERT_TRUE(sim.host.engine.set_mouse_control(true, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    for (unsigned index = 0; index < 501; ++index) {
+        ASSERT_TRUE(
+            sim.viewer.engine.push_mouse_event({.stream_id = 0}, sim.network.now).has_value());
+    }
+    sim.run_for(milliseconds(150));
+    EXPECT_EQ(sim.host.observer.mouse_events.size(), 500U);
+    EXPECT_EQ(sim.host.observer.mouse_states, (std::vector<bool>{true, false}));
+    EXPECT_EQ(sim.viewer.observer.mouse_states, (std::vector<bool>{true, false}));
+}
+
 TEST(SessionEngine, AnOlderHostIsNeverToldTheViewerPlaysSound) {
     session::SessionConfig host = host_config();
     host.protocol_minor = 2; // Osplay before audio, whose decoder refuses unknown flags

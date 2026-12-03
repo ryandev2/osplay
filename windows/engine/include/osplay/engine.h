@@ -388,6 +388,10 @@ typedef struct osplay_engine_viewer_callbacks {
     void (*on_monitors_changed)(void* context);
     /* The host sends sound now (1) or stopped (0); it plays on the default output. */
     void (*on_sound)(void* context, uint8_t playing);
+    /* Windows mouse forwarding is off (0), waiting for the Mac (1), or granted (2). */
+    void (*on_mouse_control)(void* context, uint8_t state, osplay_engine_result reason);
+    /* The viewer shortcut was pressed; the shell toggles control outside the presentation thread. */
+    void (*on_mouse_shortcut)(void* context);
 } osplay_engine_viewer_callbacks;
 
 typedef struct osplay_engine_stream_figures {
@@ -412,6 +416,14 @@ osplay_engine_viewer_confirm_pairing(osplay_engine_viewer* viewer, uint8_t accep
 /* Hides (0) or shows (1) every stream, like the hotkey. */
 OSPLAY_ENGINE_API osplay_engine_result
 osplay_engine_viewer_set_visible(osplay_engine_viewer* viewer, uint8_t visible);
+
+/* Requests (or cancels) Mac mouse control, like Ctrl+Alt+Shift+M in the viewer. */
+OSPLAY_ENGINE_API osplay_engine_result
+osplay_engine_viewer_toggle_mouse_control(osplay_engine_viewer* viewer);
+
+/* Cancels any pending or active mouse control, including when the viewer is hidden. */
+OSPLAY_ENGINE_API osplay_engine_result
+osplay_engine_viewer_cancel_mouse_control(osplay_engine_viewer* viewer);
 
 /* The viewer's live mute (`muted` is 0 or 1): the sound keeps being read and plays as silence. */
 OSPLAY_ENGINE_API osplay_engine_result osplay_engine_viewer_set_muted(osplay_engine_viewer* viewer,

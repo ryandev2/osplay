@@ -1,6 +1,6 @@
 # ADR-0001: Forward the Windows mouse to macOS
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
 
 ## Context

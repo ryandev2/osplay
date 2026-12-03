@@ -175,6 +175,11 @@ public final class CoreSession: Sendable {
         try check(handle.withPointer { osplay_session_push_cursor_position($0, &raw) })
     }
 
+    /// Authorizes or revokes the paired Windows viewer's mouse for this session.
+    public func setMouseControl(_ enabled: Bool) throws(CoreError) {
+        try check(handle.withPointer { osplay_session_set_mouse_control($0, enabled) })
+    }
+
     /// Host: sends this Mac's sound from now on; `.invalidState` when the viewer plays none.
     public func startAudio(_ format: AudioFormat) throws(CoreError) {
         var raw = format.raw
@@ -387,6 +392,16 @@ private final class CallbackBox: Sendable {
         }
         callbacks.on_audio_stopped = { context in
             CallbackBox.from(context)?.continuation.yield(.audioStopped)
+        }
+        callbacks.on_mouse_control_requested = { context, enabled in
+            CallbackBox.from(context)?.continuation.yield(.mouseControlRequested(enabled))
+        }
+        callbacks.on_mouse_control_changed = { context, enabled in
+            CallbackBox.from(context)?.continuation.yield(.mouseControlChanged(enabled))
+        }
+        callbacks.on_mouse_event = { context, raw in
+            guard let raw = raw?.pointee, let event = ViewerMouseEvent(raw) else { return }
+            CallbackBox.from(context)?.continuation.yield(.mouseEvent(event))
         }
         callbacks.on_log = { context, level, message in
             let text = message.map { String(cString: $0) } ?? ""

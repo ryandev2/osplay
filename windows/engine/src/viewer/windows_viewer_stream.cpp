@@ -107,7 +107,7 @@ public:
 
     /// Creates the window and starts the decode thread; waits until the decoder is ready.
     std::optional<PipelineError> start(bool visible) {
-        window_ = presentation_->create_window(monitor_.rect, visible);
+        window_ = presentation_->create_window(monitor_.rect, visible, stream_.stream_id);
         if (window_ == nullptr) {
             return PipelineError::PresentationFailed;
         }

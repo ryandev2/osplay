@@ -2,7 +2,7 @@ name: Mac fork build
 
 on:
   push:
-    branches: [feat/three-monitor-streaming]
+    branches: [feat/three-monitor-streaming, feat/windows-mouse-forwarding]
   workflow_dispatch:
 
 permissions:

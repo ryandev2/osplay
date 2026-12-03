@@ -65,6 +65,9 @@ public:
     std::vector<std::uint32_t> bitrate_targets;
     std::vector<protocol::AudioConfig> audio_configs;
     int audio_stops = 0;
+    std::vector<bool> mouse_requests;
+    std::vector<bool> mouse_states;
+    std::vector<protocol::MouseEvent> mouse_events;
 
     void on_state(SessionState state, std::optional<Error> reason) override {
         states.push_back(state);
@@ -116,6 +119,11 @@ public:
         audio_configs.push_back(config);
     }
     void on_audio_stopped() override { ++audio_stops; }
+    void on_mouse_control_requested(bool enabled) override { mouse_requests.push_back(enabled); }
+    void on_mouse_control_changed(bool enabled) override { mouse_states.push_back(enabled); }
+    void on_mouse_event(const protocol::MouseEvent& event) override {
+        mouse_events.push_back(event);
+    }
     void on_role_swap_answer(session::RoleSwapAnswer answer, const crypto::Key& key) override {
         role_swap_answers.push_back(answer);
         role_swap_peer = key;

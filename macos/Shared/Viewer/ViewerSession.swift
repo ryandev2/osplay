@@ -129,7 +129,8 @@ actor ViewerSession {
                 playSound(format)
             case .audioStopped:
                 stopSound()
-            case .viewerMonitors, .keyframeRequested, .bitrateTarget:
+            case .viewerMonitors, .keyframeRequested, .bitrateTarget,
+                .mouseControlRequested, .mouseControlChanged, .mouseEvent:
                 break  // host-only
             }
         }

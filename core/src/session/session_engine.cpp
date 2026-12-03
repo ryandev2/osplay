@@ -22,6 +22,8 @@ constexpr std::uint16_t kPeerErrorUnexpected = 5;
 constexpr std::uint8_t kRoleSwapMinorVersion = 1;
 /// The first protocol minor version that knows audio.
 constexpr std::uint8_t kAudioMinorVersion = 3;
+constexpr std::uint8_t kMouseMinorVersion = 4;
+constexpr unsigned kMaxMouseEventsPerSecond = 500;
 constexpr std::uint64_t kMicrosPerSecond = 1'000'000;
 constexpr std::uint64_t kMillihertzMicros = 1'000'000'000; // frame interval = this / refresh_mhz
 
@@ -245,6 +247,7 @@ void SessionEngine::abort_session(std::optional<Error> reason) {
         return;
     }
     closing_ = true;
+    clear_mouse_control();
     transport_.close();
     audio_encoder_.reset();
     if (audio_playout_) {
@@ -374,6 +377,11 @@ bool SessionEngine::is_expected(protocol::ControlType type) const {
     case ControlType::AudioConfig:
     case ControlType::AudioStop:
         return !host && negotiated && plays_audio();
+    case ControlType::MouseControlRequest:
+    case ControlType::MouseEvent:
+        return host && negotiated && supports_mouse_control();
+    case ControlType::MouseControlState:
+        return !host && negotiated && supports_mouse_control();
     case ControlType::Capabilities:
     case ControlType::StreamPause:
     case ControlType::StreamResume:
@@ -426,6 +434,9 @@ void SessionEngine::handle_message(const ControlMessage& message, TimePoint now)
                    [&](const protocol::RoleSwap& m) { handle_role_swap(m, now); },
                    [&](const protocol::AudioConfig& m) { handle_audio_config(m, now); },
                    [&](const protocol::AudioStop& /*m*/) { handle_audio_stop(); },
+                   [&](const protocol::MouseControlRequest& m) { handle_mouse_request(m, now); },
+                   [&](const protocol::MouseControlState& m) { handle_mouse_state(m); },
+                   [&](const protocol::MouseEvent& m) { handle_mouse_event(m, now); },
                    [&](const auto& stream_control) { handle_stream_control(stream_control, now); },
                },
                message);
@@ -440,6 +451,7 @@ void SessionEngine::handle_hello(const protocol::Hello& hello) {
     }
     peer_hello_received_ = true;
     peer_protocol_minor_ = hello.protocol_minor;
+    peer_platform_ = hello.platform;
     observer_.on_peer(hello);
     const bool initiator = config_.role == protocol::Role::Viewer;
     handshake_.emplace(initiator ? crypto::HandshakeRole::Initiator
@@ -562,6 +574,9 @@ protocol::Capabilities SessionEngine::announced_capabilities() const {
     if (peer_protocol_minor_ < kAudioMinorVersion) {
         capabilities.flags &= static_cast<std::uint8_t>(~protocol::kCapabilityPlaysAudio);
     }
+    if (peer_protocol_minor_ < kMouseMinorVersion || config_.protocol_minor < kMouseMinorVersion) {
+        capabilities.flags &= static_cast<std::uint8_t>(~protocol::kCapabilityMouseControl);
+    }
     return capabilities;
 }
 
@@ -650,6 +665,7 @@ void SessionEngine::handle_stream_control(const ControlMessage& message, TimePoi
                    },
                    [&](const protocol::StreamPause& m) {
                        with_stream(m.stream_id, [&](auto& stream) { stream.paused = true; });
+                       revoke_mouse_control(now);
                    },
                    [&](const protocol::StreamResume& m) {
                        with_stream(m.stream_id, [&](auto& stream) {
@@ -666,6 +682,7 @@ void SessionEngine::handle_stream_control(const ControlMessage& message, TimePoi
                        const std::size_t erased = host ? host_streams_.erase(m.stream_id)
                                                        : viewer_streams_.erase(m.stream_id);
                        if (erased > 0) {
+                           revoke_mouse_control(now);
                            observer_.on_stream_stopped(m.stream_id);
                            update_streaming_state();
                        }
@@ -719,6 +736,7 @@ Status<Error> SessionEngine::pause_stream(std::uint8_t stream_id, TimePoint now)
         viewer_streams_.at(stream_id)->paused = true;
     }
     send(protocol::StreamPause{.stream_id = stream_id}, now);
+    revoke_mouse_control(now);
     update_streaming_state();
     return Status<Error>::ok();
 }
@@ -737,6 +755,7 @@ Status<Error> SessionEngine::stop_stream(std::uint8_t stream_id, TimePoint now) 
         viewer_streams_.erase(stream_id);
     }
     send(protocol::StreamStop{.stream_id = stream_id}, now);
+    revoke_mouse_control(now);
     update_streaming_state();
     return Status<Error>::ok();
 }
@@ -911,6 +930,156 @@ void SessionEngine::handle_receiver_report(const protocol::ReceiverReport& repor
         log(LogLevel::Info, "Stream " + std::to_string(report.stream_id) + " bitrate target " +
                                 std::to_string(*target) + " kbps");
         observer_.on_bitrate_target(report.stream_id, *target);
+    }
+}
+
+// --- Viewer mouse input --------------------------------------------------------------------------
+
+bool SessionEngine::supports_mouse_control() const {
+    const bool host = config_.role == protocol::Role::Host;
+    const bool correct_platforms = host ? config_.platform == protocol::Platform::MacOS &&
+                                              peer_platform_ == protocol::Platform::Windows
+                                        : config_.platform == protocol::Platform::Windows &&
+                                              peer_platform_ == protocol::Platform::MacOS;
+    return correct_platforms && (announced_capabilities().flags & peer_capabilities_.flags &
+                                 protocol::kCapabilityMouseControl) != 0;
+}
+
+bool SessionEngine::has_active_mouse_stream(std::uint8_t stream_id) const {
+    if (config_.role == protocol::Role::Host) {
+        const auto stream = host_streams_.find(stream_id);
+        return stream != host_streams_.end() && stream->second->started && !stream->second->paused;
+    }
+    const auto stream = viewer_streams_.find(stream_id);
+    return stream != viewer_streams_.end() && stream->second->started && !stream->second->paused;
+}
+
+Status<Error> SessionEngine::request_mouse_control(bool enabled, TimePoint now) {
+    if (config_.role != protocol::Role::Viewer || closing_ ||
+        (state_ != SessionState::Streaming && (enabled || state_ != SessionState::Paused))) {
+        return Status<Error>::failure(Error::InvalidState);
+    }
+    if (!supports_mouse_control()) {
+        return Status<Error>::failure(Error::UnsupportedVersion);
+    }
+    if (!enabled) {
+        revoke_mouse_control(now);
+    } else if (!mouse_requested_) {
+        ++mouse_request_id_;
+        if (mouse_request_id_ == 0) {
+            ++mouse_request_id_;
+        }
+        mouse_requested_ = true;
+        send(protocol::MouseControlRequest{.request_id = mouse_request_id_, .enabled = true}, now);
+    }
+    return Status<Error>::ok();
+}
+
+Status<Error> SessionEngine::set_mouse_control(bool enabled, TimePoint now) {
+    if (config_.role != protocol::Role::Host || closing_ ||
+        (state_ != SessionState::Streaming && (enabled || state_ != SessionState::Paused))) {
+        return Status<Error>::failure(Error::InvalidState);
+    }
+    if (!supports_mouse_control()) {
+        return Status<Error>::failure(Error::UnsupportedVersion);
+    }
+    if (!mouse_requested_) {
+        return Status<Error>::failure(Error::InvalidState);
+    }
+    if (!enabled) {
+        revoke_mouse_control(now);
+    } else if (!mouse_granted_) {
+        mouse_granted_ = true;
+        observer_.on_mouse_control_changed(true);
+        send(protocol::MouseControlState{.request_id = mouse_request_id_, .enabled = true}, now);
+    }
+    return Status<Error>::ok();
+}
+
+Status<Error> SessionEngine::push_mouse_event(protocol::MouseEvent event, TimePoint now) {
+    if (config_.role != protocol::Role::Viewer || closing_ || state_ != SessionState::Streaming ||
+        !mouse_granted_ || !has_active_mouse_stream(event.stream_id)) {
+        return Status<Error>::failure(Error::InvalidState);
+    }
+    event.request_id = mouse_request_id_;
+    if (!protocol::encode_control(event)) {
+        return Status<Error>::failure(Error::InvalidArgument);
+    }
+    send(event, now);
+    return Status<Error>::ok();
+}
+
+void SessionEngine::handle_mouse_request(const protocol::MouseControlRequest& request,
+                                         TimePoint now) {
+    if (!request.enabled) {
+        if (request.request_id == mouse_request_id_) {
+            revoke_mouse_control(now);
+        }
+        return;
+    }
+    if (state_ != SessionState::Streaming) {
+        send(protocol::MouseControlState{.request_id = request.request_id, .enabled = false}, now);
+        return;
+    }
+    if (request.request_id == mouse_request_id_) {
+        return;
+    }
+    revoke_mouse_control(now);
+    mouse_request_id_ = request.request_id;
+    mouse_requested_ = true;
+    observer_.on_mouse_control_requested(true);
+}
+
+void SessionEngine::handle_mouse_state(const protocol::MouseControlState& state) {
+    if (!mouse_requested_ || state.request_id != mouse_request_id_) {
+        return;
+    }
+    if (!state.enabled) {
+        clear_mouse_control();
+    } else if (!mouse_granted_ && state_ == SessionState::Streaming) {
+        mouse_granted_ = true;
+        observer_.on_mouse_control_changed(true);
+    }
+}
+
+void SessionEngine::handle_mouse_event(const protocol::MouseEvent& event, TimePoint now) {
+    if (!mouse_granted_ || event.request_id != mouse_request_id_ ||
+        state_ != SessionState::Streaming || !has_active_mouse_stream(event.stream_id)) {
+        return;
+    }
+    if (!mouse_event_window_ || now - *mouse_event_window_ >= std::chrono::seconds(1)) {
+        mouse_event_window_ = now;
+        mouse_events_in_window_ = 0;
+    }
+    if (++mouse_events_in_window_ > kMaxMouseEventsPerSecond) {
+        revoke_mouse_control(now);
+        return;
+    }
+    observer_.on_mouse_event(event);
+}
+
+void SessionEngine::clear_mouse_control() {
+    if (!mouse_requested_) {
+        return;
+    }
+    mouse_requested_ = false;
+    mouse_granted_ = false;
+    mouse_event_window_.reset();
+    if (config_.role == protocol::Role::Host) {
+        observer_.on_mouse_control_requested(false);
+    }
+    observer_.on_mouse_control_changed(false);
+}
+
+void SessionEngine::revoke_mouse_control(TimePoint now) {
+    if (!mouse_requested_) {
+        return;
+    }
+    clear_mouse_control();
+    if (config_.role == protocol::Role::Host) {
+        send(protocol::MouseControlState{.request_id = mouse_request_id_, .enabled = false}, now);
+    } else {
+        send(protocol::MouseControlRequest{.request_id = mouse_request_id_, .enabled = false}, now);
     }
 }
 

@@ -45,7 +45,9 @@ final class ThreeScreenCursorRouter {
     }
 
     private func route(_ event: NSEvent) {
-        guard let mouse = event.cgEvent, mouse.timestamp > ignoreEventsThrough else { return }
+        guard let mouse = event.cgEvent, mouse.timestamp > ignoreEventsThrough,
+            mouse.getIntegerValueField(.eventSourceUserData) != RemoteMouseInput.eventTag
+        else { return }
         let current = mouse.location
         let previous = previousLocation
         previousLocation = current

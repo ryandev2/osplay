@@ -55,6 +55,7 @@ using asio::ip::udp;
 
 constexpr int kSocketBufferBytes = 4 * 1024 * 1024; // room for a keyframe burst of fragments
 constexpr std::size_t kReadBufferBytes = std::size_t{16} * 1024;
+constexpr std::size_t kMaxQueuedMouseEvents = 128;
 constexpr auto kShutdownGrace = std::chrono::seconds(1);
 constexpr auto kCommandTimeout = std::chrono::seconds(5);
 /// Stream link: media queued beyond this is dropped, as a full UDP socket buffer would drop it, so
@@ -515,6 +516,56 @@ public:
 
     void post(std::function<void()> work) { asio::post(io_, std::move(work)); }
 
+    void post_mouse_event(const protocol::MouseEvent& event) {
+        bool schedule = false;
+        {
+            const std::scoped_lock lock(mouse_queue_mutex_);
+            if (mouse_queue_overflow_) {
+                return; // the queued flush revokes the grant
+            }
+            const bool move = event.kind == protocol::MouseEventKind::Move;
+            if (move && !mouse_queue_.empty() &&
+                mouse_queue_.back().kind == protocol::MouseEventKind::Move &&
+                mouse_queue_.back().stream_id == event.stream_id) {
+                mouse_queue_.back() = event;
+            } else if (mouse_queue_.size() < kMaxQueuedMouseEvents) {
+                mouse_queue_.push_back(event);
+            } else if (!move) {
+                mouse_queue_overflow_ = true;
+            }
+            schedule = !mouse_flush_posted_;
+            mouse_flush_posted_ = true;
+        }
+        if (schedule) {
+            post([this] { flush_mouse_events(); });
+        }
+    }
+
+    void flush_mouse_events() {
+        std::deque<protocol::MouseEvent> events;
+        bool overflow = false;
+        {
+            const std::scoped_lock lock(mouse_queue_mutex_);
+            events.swap(mouse_queue_);
+            overflow = std::exchange(mouse_queue_overflow_, false);
+            mouse_flush_posted_ = false;
+        }
+        if (overflow) {
+            static_cast<void>(engine_.request_mouse_control(false, now()));
+            return;
+        }
+        for (const auto& event : events) {
+            if (control_queue_.size() < kMaxQueuedMouseEvents) {
+                static_cast<void>(engine_.push_mouse_event(event, now()));
+            } else if (event.kind != protocol::MouseEventKind::Move) {
+                // The peer releases every held button on revoke. Never lose a click or release
+                // silently, even when the TCP send buffer is stalled.
+                static_cast<void>(engine_.request_mouse_control(false, now()));
+                return;
+            }
+        }
+    }
+
     session::SessionEngine& engine() { return engine_; }
     static TimePoint now() { return Clock::now(); }
 
@@ -974,6 +1025,10 @@ private:
     udp::endpoint datagram_source_;
     std::optional<udp::endpoint> media_peer_;
     std::deque<std::vector<std::uint8_t>> control_queue_;
+    std::mutex mouse_queue_mutex_;
+    std::deque<protocol::MouseEvent> mouse_queue_;
+    bool mouse_flush_posted_ = false;
+    bool mouse_queue_overflow_ = false;
     std::deque<std::vector<std::uint8_t>> media_queue_; // stream link only
     std::size_t media_queued_bytes_ = 0;
     std::deque<std::vector<std::uint8_t>>* writing_from_ = nullptr;
@@ -1152,6 +1207,22 @@ Status<Error> AsioSession::start_audio(const protocol::AudioConfig& config) {
     return impl_->run_sync(
         [this, config] { return impl_->engine().start_audio(config, Impl::now()); },
         Status<Error>::failure(Error::InvalidState));
+}
+
+Status<Error> AsioSession::request_mouse_control(bool enabled) {
+    return impl_->run_sync(
+        [this, enabled] { return impl_->engine().request_mouse_control(enabled, Impl::now()); },
+        Status<Error>::failure(Error::ConnectionClosed));
+}
+
+Status<Error> AsioSession::set_mouse_control(bool enabled) {
+    return impl_->run_sync(
+        [this, enabled] { return impl_->engine().set_mouse_control(enabled, Impl::now()); },
+        Status<Error>::failure(Error::ConnectionClosed));
+}
+
+void AsioSession::push_mouse_event(const protocol::MouseEvent& event) {
+    impl_->post_mouse_event(event);
 }
 
 Status<Error> AsioSession::stop_audio() {

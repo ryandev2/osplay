@@ -132,6 +132,10 @@ public:
     virtual void on_audio_config(const protocol::AudioConfig& config) = 0;
     /// Viewer: the host stopped sending sound.
     virtual void on_audio_stopped() = 0;
+    /// Existing observers can ignore optional mouse forwarding.
+    virtual void on_mouse_control_requested(bool /*enabled*/) {}
+    virtual void on_mouse_control_changed(bool /*enabled*/) {}
+    virtual void on_mouse_event(const protocol::MouseEvent& /*event*/) {}
     virtual void on_log(LogLevel level, std::string_view message) = 0;
 };
 
@@ -197,6 +201,9 @@ public:
                                            std::uint64_t capture_time_us, TimePoint now);
     /// Host: no more sound (AudioStop).
     [[nodiscard]] Status<Error> stop_audio(TimePoint now);
+    [[nodiscard]] Status<Error> request_mouse_control(bool enabled, TimePoint now);
+    [[nodiscard]] Status<Error> set_mouse_control(bool enabled, TimePoint now);
+    [[nodiscard]] Status<Error> push_mouse_event(protocol::MouseEvent event, TimePoint now);
     /// Viewer: where the platform reads the host's sound, from any thread; null on a host. It
     /// lives as long as the engine.
     [[nodiscard]] const std::shared_ptr<media::AudioPlayout>& audio_playout() const {
@@ -240,6 +247,13 @@ private:
     void handle_receiver_report(const protocol::ReceiverReport& report);
     void handle_audio_config(const protocol::AudioConfig& config, TimePoint now);
     void handle_audio_stop();
+    [[nodiscard]] bool supports_mouse_control() const;
+    [[nodiscard]] bool has_active_mouse_stream(std::uint8_t stream_id) const;
+    void handle_mouse_request(const protocol::MouseControlRequest& request, TimePoint now);
+    void handle_mouse_state(const protocol::MouseControlState& state);
+    void handle_mouse_event(const protocol::MouseEvent& event, TimePoint now);
+    void clear_mouse_control();
+    void revoke_mouse_control(TimePoint now);
     /// The flags this side announces: "plays audio" only to a peer that knows it (1.3).
     [[nodiscard]] protocol::Capabilities announced_capabilities() const;
     [[nodiscard]] bool plays_audio() const;
@@ -292,6 +306,7 @@ private:
     crypto::Key peer_static_{};
     bool peer_hello_received_ = false;
     std::uint8_t peer_protocol_minor_ = 0;
+    protocol::Platform peer_platform_ = protocol::Platform::MacOS;
     protocol::Capabilities peer_capabilities_{};
     bool closing_ = false;
 
@@ -302,6 +317,12 @@ private:
 
     std::optional<TimePoint> role_swap_requested_at_; // this side asked, no answer yet
     bool role_swap_offered_ = false;                  // the peer asked, not answered yet
+
+    std::uint32_t mouse_request_id_ = 0;
+    bool mouse_requested_ = false;
+    bool mouse_granted_ = false;
+    std::optional<TimePoint> mouse_event_window_;
+    unsigned mouse_events_in_window_ = 0;
 
     bool monitors_received_ = false; // host
     std::optional<protocol::SessionToken> session_token_;

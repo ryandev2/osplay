@@ -8,6 +8,7 @@ protocol HostCoreSession: AnyObject, Sendable {
     func confirmPairing(_ accepted: Bool) throws(CoreError)
     func requestRoleSwap() throws(CoreError)
     func answerRoleSwap(_ answer: RoleSwapAnswer) throws(CoreError)
+    func setMouseControl(_ enabled: Bool) throws(CoreError)
     func configureStreams(_ streams: [StreamConfiguration]) throws(CoreError)
     func push(_ unit: AccessUnit) throws(CoreError)
     func startAudio(_ format: AudioFormat) throws(CoreError)
@@ -68,6 +69,9 @@ actor HostSession {
         /// Streams are configured; each runs on the virtual display with the given ID.
         case streaming([LentDisplay])
         case statistics(SessionStatistics)
+        case mouseControlRequested(Bool)
+        case mouseControlChanged(Bool)
+        case mouseInput(ViewerMouseEvent, MouseInputTarget)
         /// The other computer asks to reverse the roles; answer with `answerRoleSwap`.
         case roleSwapRequested(peerPublicKey: [UInt8])
         /// The answer to `requestRoleSwap`; after `.accepted` the session closes.
@@ -93,6 +97,7 @@ actor HostSession {
     private let budget: DisplayBudget
     private let dump: StreamDump?
     private var pipelines: [UInt8: StreamPipeline] = [:]
+    private var mouseTargets: [UInt8: MouseInputTarget] = [:]
     /// Taken from `budget` for this viewer; given back as its displays go.
     private var heldDisplays = 0
     private var failure: HostSessionError?
@@ -147,6 +152,14 @@ actor HostSession {
                         failure = .session(reason)
                     }
                     return failure
+                }
+            case .mouseControlRequested(let enabled):
+                eventSink.yield(.mouseControlRequested(enabled))
+            case .mouseControlChanged(let enabled):
+                eventSink.yield(.mouseControlChanged(enabled))
+            case .mouseEvent(let mouse):
+                if let target = mouseTargets[mouse.streamID] {
+                    eventSink.yield(.mouseInput(mouse, target))
                 }
             case .statistics(let statistics):
                 eventSink.yield(.statistics(statistics))
@@ -251,6 +264,10 @@ actor HostSession {
         }
     }
 
+    func setMouseControl(_ enabled: Bool) throws(CoreError) {
+        try core.setMouseControl(enabled)
+    }
+
     /// Frames captured so far per stream, for diagnostics.
     func capturedFrameCounts() -> [UInt8: UInt64] {
         pipelines.mapValues(\.capturedFrameCount)
@@ -293,6 +310,8 @@ actor HostSession {
                 virtualHeight < monitor.heightPixels
                 ? (stream.height * virtualHeight / monitor.heightPixels) & ~1
                 : nil
+            mouseTargets[stream.streamID] = MouseInputTarget(
+                displayID: display.displayID, visibleHeight: contentHeight ?? stream.height, fullHeight: stream.height)
             dump?.prepare(stream)
             pipelines[stream.streamID] = makePipeline(
                 stream, displayID: display.displayID, contentHeight: contentHeight)
@@ -349,6 +368,9 @@ actor HostSession {
     /// The viewer dropped one stream (e.g. its monitor was unplugged): only that display goes.
     private func stopStream(_ streamID: UInt8) async {
         guard let pipeline = pipelines.removeValue(forKey: streamID) else { return }
+        mouseTargets.removeValue(forKey: streamID)
+        try? core.setMouseControl(false)
+        eventSink.yield(.mouseControlChanged(false))
         await pipeline.stop()
         await displays.returnDisplay(pipeline.displayID)
         heldDisplays -= 1
@@ -358,6 +380,7 @@ actor HostSession {
     private func stopStreams() async {
         let running = pipelines.keys.sorted().compactMap { pipelines[$0] }
         pipelines.removeAll()
+        mouseTargets.removeAll()
         for pipeline in running {
             await pipeline.stop()
         }

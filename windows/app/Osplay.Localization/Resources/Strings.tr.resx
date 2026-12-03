@@ -180,6 +180,21 @@
   <data name="DeviceIncompatible" xml:space="preserve">
     <value>Farklı Osplay sürümü</value>
   </data>
+  <data name="ViewerMouseStart" xml:space="preserve">
+    <value>Mac’te Windows faresini kullan</value>
+  </data>
+  <data name="ViewerMouseWaiting" xml:space="preserve">
+    <value>Mac onayı bekleniyor · İptal et</value>
+  </data>
+  <data name="ViewerMouseStop" xml:space="preserve">
+    <value>Mac’te Windows faresini kullanmayı bırak</value>
+  </data>
+  <data name="ViewerMouseUnavailable" xml:space="preserve">
+    <value>Bu Mac’teki Osplay Windows faresini desteklemiyor. Mac uygulamasını güncelleyip yeniden bağlan.</value>
+  </data>
+  <data name="ViewerMouseShortcut" xml:space="preserve">
+    <value>Ctrl+Alt+Shift+M ile fare denetimini değiştir</value>
+  </data>
   <data name="ViewerHideShow" xml:space="preserve">
     <value>Ekranı gizle veya göster</value>
   </data>

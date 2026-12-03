@@ -77,8 +77,9 @@ Check validate(const PairingConfirm& m) {
 
 Check validate(const Capabilities& m) {
     const bool codecs_ok = m.codecs != 0 && (m.codecs & ~kCodecH264AnnexB) == 0;
-    const auto known_flags = static_cast<std::uint8_t>(
-        kCapabilitySendsCursor | kCapabilityRendersCursor | kCapabilityPlaysAudio);
+    const auto known_flags =
+        static_cast<std::uint8_t>(kCapabilitySendsCursor | kCapabilityRendersCursor |
+                                  kCapabilityPlaysAudio | kCapabilityMouseControl);
     const bool flags_ok = (m.flags & static_cast<std::uint8_t>(~known_flags)) == 0;
     if (!codecs_ok || !flags_ok || !in_range(m.max_streams, 1, kMaxStreams) ||
         !in_range(m.max_width, 320, 16384) || !in_range(m.max_height, 240, 16384) ||
@@ -205,6 +206,34 @@ Check validate(const AudioConfig& m) {
 
 Check validate(const AudioStop& /*m*/) {
     return ok();
+}
+
+Check validate(const MouseControlRequest& m) {
+    return m.request_id != 0 ? ok() : fail(Error::ValueOutOfRange);
+}
+
+Check validate(const MouseControlState& m) {
+    return m.request_id != 0 ? ok() : fail(Error::ValueOutOfRange);
+}
+
+Check validate(const MouseEvent& m) {
+    if (m.request_id == 0 || !valid_stream(m.stream_id)) {
+        return fail(Error::ValueOutOfRange);
+    }
+    const bool no_scroll = m.wheel_x == 0 && m.wheel_y == 0;
+    switch (m.kind) {
+    case MouseEventKind::Move:
+        return m.button == 0 && no_scroll ? ok() : fail(Error::ValueOutOfRange);
+    case MouseEventKind::ButtonDown:
+    case MouseEventKind::ButtonUp:
+        return m.button <= 4 && no_scroll ? ok() : fail(Error::ValueOutOfRange);
+    case MouseEventKind::Scroll:
+        return m.button == 0 && !no_scroll && m.wheel_x >= -120 && m.wheel_x <= 120 &&
+                       m.wheel_y >= -120 && m.wheel_y <= 120
+                   ? ok()
+                   : fail(Error::ValueOutOfRange);
+    }
+    return fail(Error::ValueOutOfRange);
 }
 
 // --- Decoding ------------------------------------------------------------------------------------
@@ -423,6 +452,31 @@ Decoded read_audio_config(Reader& r) {
     return m;
 }
 
+template <typename Message>
+Decoded read_mouse_access(Reader& r) {
+    Message m;
+    std::uint8_t enabled = 0;
+    if (!r.u32(m.request_id) || !r.u8(enabled)) {
+        return decode_failure(Error::Truncated);
+    }
+    if (enabled > 1) {
+        return decode_failure(Error::ValueOutOfRange);
+    }
+    m.enabled = enabled != 0;
+    return m;
+}
+
+Decoded read_mouse_event(Reader& r) {
+    MouseEvent m;
+    std::uint8_t kind = 0;
+    if (!r.u32(m.request_id) || !r.u8(m.stream_id) || !r.u8(kind) || !r.u16(m.x) || !r.u16(m.y) ||
+        !r.u8(m.button) || !r.i16(m.wheel_x) || !r.i16(m.wheel_y)) {
+        return decode_failure(Error::Truncated);
+    }
+    m.kind = static_cast<MouseEventKind>(kind);
+    return m;
+}
+
 Decoded read_body(std::uint8_t type, Reader& r) {
     switch (static_cast<ControlType>(type)) {
     case ControlType::Hello:
@@ -469,6 +523,12 @@ Decoded read_body(std::uint8_t type, Reader& r) {
         return read_audio_config(r);
     case ControlType::AudioStop:
         return AudioStop{};
+    case ControlType::MouseControlRequest:
+        return read_mouse_access<MouseControlRequest>(r);
+    case ControlType::MouseControlState:
+        return read_mouse_access<MouseControlState>(r);
+    case ControlType::MouseEvent:
+        return read_mouse_event(r);
     }
     return decode_failure(Error::UnknownType);
 }
@@ -584,6 +644,24 @@ void write_body(Writer& w, const ControlMessage& message) {
                        w.u16(m.bitrate_kbps);
                    },
                    [&](const AudioStop& /*m*/) {},
+                   [&](const MouseControlRequest& m) {
+                       w.u32(m.request_id);
+                       w.u8(m.enabled ? 1 : 0);
+                   },
+                   [&](const MouseControlState& m) {
+                       w.u32(m.request_id);
+                       w.u8(m.enabled ? 1 : 0);
+                   },
+                   [&](const MouseEvent& m) {
+                       w.u32(m.request_id);
+                       w.u8(m.stream_id);
+                       w.u8(static_cast<std::uint8_t>(m.kind));
+                       w.u16(m.x);
+                       w.u16(m.y);
+                       w.u8(m.button);
+                       w.i16(m.wheel_x);
+                       w.i16(m.wheel_y);
+                   },
                },
                message);
 }

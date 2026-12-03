@@ -10,8 +10,9 @@ namespace osplay::protocol {
 inline constexpr std::array<std::uint8_t, 2> kMagic{'O', 'P'};
 inline constexpr std::uint8_t kVersion = 1;
 // 1.1 added role swap; 1.2 added the iPadOS and Android platforms and the "pm" TXT key; 1.3 added
-// audio (the "plays audio" capability, AudioConfig, AudioStop and AudioPacket).
-inline constexpr std::uint8_t kMinorVersion = 3;
+// audio (the "plays audio" capability, AudioConfig, AudioStop and AudioPacket); 1.4 added mouse
+// forwarding.
+inline constexpr std::uint8_t kMinorVersion = 4;
 
 inline constexpr std::size_t kMaxControlMessageSize = 4096;
 inline constexpr std::size_t kControlHeaderSize = 4; // magic, version, type

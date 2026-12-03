@@ -11,6 +11,8 @@ Two use cases drive every decision:
 
 This is **not** remote desktop. The viewer never sends keyboard or mouse input to the host. The host is controlled with its own input devices; the viewer is a dumb, low-latency "monitor".
 
+The Ryan fork adds session-authorized Windows mouse input inside its viewer windows. See [ADR-0001](docs/adr/0001-forward-windows-mouse-to-mac.md).
+
 The project is open source, distributed as a notarized macOS app and a Windows installer, with no backend services of any kind.
 
 ---

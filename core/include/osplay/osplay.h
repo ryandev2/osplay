@@ -8,6 +8,7 @@
 #ifndef OSPLAY_OSPLAY_H
 #define OSPLAY_OSPLAY_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -28,8 +29,8 @@ typedef struct osplay_version {
 
 /* Wire protocol constants (docs/PROTOCOL.md). */
 #define OSPLAY_PROTOCOL_VERSION 1
-/* 1.2: the iPadOS and Android platforms and the "pm" TXT key; 1.3: audio (PROTOCOL.md). */
-#define OSPLAY_PROTOCOL_MINOR 3
+/* 1.2: tablet platforms; 1.3: audio; 1.4: opt-in mouse forwarding (PROTOCOL.md). */
+#define OSPLAY_PROTOCOL_MINOR 4
 #define OSPLAY_MAX_CONTROL_MESSAGE_SIZE 4096
 #define OSPLAY_MAX_MEDIA_PLAINTEXT_SIZE 1184
 
@@ -279,6 +280,7 @@ typedef struct osplay_monitor {
 /* osplay_capabilities.flags bit (protocol 1.3): this viewer plays the host's sound. The core
  * announces it only to peers of protocol 1.3 or later. */
 #define OSPLAY_CAPABILITY_PLAYS_AUDIO 4u
+#define OSPLAY_CAPABILITY_MOUSE_CONTROL 8u
 
 typedef struct osplay_capabilities {
     uint32_t codecs; /* OSPLAY_CODEC_* bits */
@@ -407,6 +409,27 @@ typedef enum osplay_role_swap_answer {
 } osplay_role_swap_answer;
 /* NOLINTEND(cppcoreguidelines-use-enum-class,performance-enum-size) */
 
+/* Viewer mouse input: only from the active presentation, after a host grant. */
+/* NOLINTBEGIN(cppcoreguidelines-use-enum-class,performance-enum-size) */
+typedef enum osplay_mouse_event_kind {
+    OSPLAY_MOUSE_MOVE = 0,
+    OSPLAY_MOUSE_BUTTON_DOWN = 1,
+    OSPLAY_MOUSE_BUTTON_UP = 2,
+    OSPLAY_MOUSE_SCROLL = 3,
+    OSPLAY_MOUSE_EVENT_KIND_MAX_ENUM = 0x7FFFFFFF
+} osplay_mouse_event_kind;
+/* NOLINTEND(cppcoreguidelines-use-enum-class,performance-enum-size) */
+
+typedef struct osplay_mouse_event {
+    uint8_t stream_id;
+    osplay_mouse_event_kind kind;
+    uint16_t x;     /* Full presented frame, from left (0) to right (65535). */
+    uint16_t y;     /* Full presented frame, from top (0) to bottom (65535). */
+    uint8_t button; /* Left, right, middle, extra 1 or extra 2 (0 through 4). */
+    int16_t wheel_x;
+    int16_t wheel_y;
+} osplay_mouse_event;
+
 typedef struct osplay_session_callbacks {
     void* context;
     /* `reason` is OSPLAY_OK unless the session closed because of an error. */
@@ -453,6 +476,13 @@ typedef struct osplay_session_callbacks {
     void (*on_audio_config)(void* context, const osplay_audio_config* config);
     /* Viewer: the host stopped sending sound; close the audio device. */
     void (*on_audio_stopped)(void* context);
+    /* Host: show a local confirmation for true, and dismiss it for false. Enabling the
+     * advertised capability requires all three mouse callbacks on a Mac host. */
+    void (*on_mouse_control_requested)(void* context, bool enabled);
+    /* Both: the grant became active or ended. Use false to release held buttons. */
+    void (*on_mouse_control_changed)(void* context, bool enabled);
+    /* Host: validated pointer input on a stream, while a grant is active. */
+    void (*on_mouse_event)(void* context, const osplay_mouse_event* event);
 } osplay_session_callbacks;
 
 typedef struct osplay_session osplay_session;
@@ -641,6 +671,14 @@ osplay_result osplay_session_start_audio(osplay_session* session,
  */
 osplay_result osplay_session_push_audio(osplay_session* session, const float* samples,
                                         size_t frames, uint8_t channels, uint64_t capture_time_us);
+/* Windows viewer: request or cancel mouse control. An old peer returns UNSUPPORTED_VERSION. */
+osplay_result osplay_session_request_mouse_control(osplay_session* session, bool enabled);
+/* Mac host: grant, reject or revoke mouse control. A grant requires a pending viewer request. */
+osplay_result osplay_session_set_mouse_control(osplay_session* session, bool enabled);
+/* Windows viewer: queues a validated mouse event without blocking. The engine drops input
+ * without a current grant. A stalled queue may drop moves or revoke the grant. */
+osplay_result osplay_session_push_mouse_event(osplay_session* session,
+                                              const osplay_mouse_event* event);
 /* Host: stops sending sound (the viewer's on_audio_stopped). */
 osplay_result osplay_session_stop_audio(osplay_session* session);
 /*

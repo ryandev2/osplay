@@ -371,6 +371,10 @@ internal sealed unsafe class EngineViewer : EngineSession
     /// <summary>The host sends sound now (true) or stopped (false).</summary>
     public event Action<bool>? SoundChanged;
 
+    public event Action<ViewerMouseState, EngineResult>? MouseControlChanged;
+
+    public event Action? MouseShortcut;
+
     public static Task<(EngineResult Result, EngineViewer? Viewer)> StartAsync(
         Dispatcher dispatcher, ViewerOptions options)
     {
@@ -412,6 +416,8 @@ internal sealed unsafe class EngineViewer : EngineSession
                         OnRoleSwapAnswer = &OnRoleSwapAnswer,
                         OnMonitorsChanged = &OnMonitorsChanged,
                         OnSound = &OnSound,
+                        OnMouseControl = &OnMouseControl,
+                        OnMouseShortcut = &OnMouseShortcut,
                     };
                     nint handle;
                     EngineResult result = NativeMethods.ViewerStart(&config, &callbacks, &handle);
@@ -455,6 +461,22 @@ internal sealed unsafe class EngineViewer : EngineSession
         if (Handle != 0)
         {
             _ = NativeMethods.ViewerSetVisible(Handle, visible ? (byte)1 : (byte)0);
+        }
+    });
+
+    public Task ToggleMouseControlAsync() => Native.Run(() =>
+    {
+        if (Handle != 0)
+        {
+            _ = NativeMethods.ViewerToggleMouseControl(Handle);
+        }
+    });
+
+    public Task CancelMouseControlAsync() => Native.Run(() =>
+    {
+        if (Handle != 0)
+        {
+            _ = NativeMethods.ViewerCancelMouseControl(Handle);
         }
     });
 
@@ -515,6 +537,20 @@ internal sealed unsafe class EngineViewer : EngineSession
     {
         var self = (EngineViewer)From(context);
         self.Post(() => self.SoundChanged?.Invoke(playing == 1));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnMouseControl(nint context, ViewerMouseState state, EngineResult result)
+    {
+        var self = (EngineViewer)From(context);
+        self.Post(() => self.MouseControlChanged?.Invoke(state, result));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnMouseShortcut(nint context)
+    {
+        var self = (EngineViewer)From(context);
+        self.Post(() => self.MouseShortcut?.Invoke());
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

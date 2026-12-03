@@ -82,6 +82,19 @@ public:
                                    : osplay_session_confirm_pairing(session_, accepted);
     }
 
+    [[nodiscard]] osplay_result request_mouse_control(bool enabled) {
+        const std::scoped_lock lock(mutex_);
+        return session_ == nullptr ? OSPLAY_ERROR_INVALID_STATE
+                                   : osplay_session_request_mouse_control(session_, enabled);
+    }
+
+    void send_mouse(const osplay_mouse_event& event) {
+        const std::scoped_lock lock(mutex_);
+        if (session_ != nullptr) {
+            static_cast<void>(osplay_session_push_mouse_event(session_, &event));
+        }
+    }
+
     osplay_result request_keyframe(std::uint8_t stream_id) override {
         return call(osplay_session_request_keyframe, stream_id);
     }
@@ -147,6 +160,7 @@ struct osplay_engine_viewer final : private osplay::engine::ViewerObserver,
     osplay::engine::WasapiAudioOutputs audio_outputs;
     osplay::engine::ViewerAudio audio;
     std::atomic<bool> muted{false}; ///< the live mute: read, then silence
+    std::atomic<bool> mouse_requested{false}; ///< this PC explicitly opted into pointer forwarding
 
     /// Guards `active`: the UI thread reaches the orchestrator only while it exists.
     std::mutex active_mutex;
@@ -169,6 +183,58 @@ struct osplay_engine_viewer final : private osplay::engine::ViewerObserver,
         }
     }
 
+    void mouse_state(std::uint8_t state, osplay_engine_result reason = OSPLAY_ENGINE_OK) const {
+        if (callbacks.on_mouse_control != nullptr) {
+            callbacks.on_mouse_control(callbacks.context, state, reason);
+        }
+    }
+
+    void mouse_control_changed(bool granted) {
+        if (!granted) {
+            mouse_requested.store(false);
+        }
+        const bool active_mouse = granted && mouse_requested.load();
+        presentation->set_mouse_control(active_mouse);
+        mouse_state(active_mouse ? 2 : 0);
+    }
+
+    void mouse_shortcut() const {
+        if (callbacks.on_mouse_shortcut != nullptr) {
+            callbacks.on_mouse_shortcut(callbacks.context);
+        }
+    }
+
+    void disable_local_mouse_control() {
+        if (mouse_requested.exchange(false)) {
+            presentation->set_mouse_control(false);
+            mouse_state(0);
+        }
+    }
+
+    void cancel_mouse_control() {
+        disable_local_mouse_control();
+        static_cast<void>(port.request_mouse_control(false));
+    }
+
+    osplay_engine_result toggle_mouse_control() {
+        bool expected = false;
+        if (!mouse_requested.compare_exchange_strong(expected, true)) {
+            cancel_mouse_control();
+            return OSPLAY_ENGINE_OK;
+        }
+        mouse_state(1);
+        const osplay_result requested = port.request_mouse_control(true);
+        if (requested == OSPLAY_OK) {
+            return OSPLAY_ENGINE_OK;
+        }
+        mouse_requested.store(false);
+        const auto result = requested == OSPLAY_ERROR_UNSUPPORTED_VERSION
+                                ? OSPLAY_ENGINE_ERROR_PEER_TOO_OLD
+                                : OSPLAY_ENGINE_ERROR_SESSION_FAILED;
+        mouse_state(0, result);
+        return result;
+    }
+
 private:
     void read(std::span<float> out, std::uint8_t channels) override {
         port.read_audio(out, channels);
@@ -177,6 +243,10 @@ private:
         }
     }
     void on_visibility(bool visible) override {
+        if (!visible) {
+            // Stop forwarding immediately, then let the shell cancel with the peer asynchronously.
+            disable_local_mouse_control();
+        }
         presentation->set_display_required(visible);
         if (callbacks.on_visibility != nullptr) {
             callbacks.on_visibility(callbacks.context, visible ? 1 : 0);
@@ -201,6 +271,7 @@ osplay_session_callbacks core_callbacks(osplay_engine_viewer* viewer) {
     callbacks.on_state = [](void* context, osplay_session_state state, osplay_result reason) {
         auto* self = viewer_of(context);
         if (state == OSPLAY_SESSION_CLOSED) {
+            self->mouse_control_changed(false);
             self->orchestrator->on_session_closed();
             self->audio.stop(); // the speakers are released with the session
         }
@@ -261,6 +332,9 @@ osplay_session_callbacks core_callbacks(osplay_engine_viewer* viewer) {
         if (self->callbacks.on_stats != nullptr) {
             self->callbacks.on_stats(self->callbacks.context, stats);
         }
+    };
+    callbacks.on_mouse_control_changed = [](void* context, bool enabled) {
+        viewer_of(context)->mouse_control_changed(enabled);
     };
     callbacks.on_role_swap_request = [](void* context, const uint8_t* key) {
         auto* self = viewer_of(context);
@@ -396,6 +470,8 @@ osplay_engine_result osplay_engine_viewer_start(const osplay_engine_viewer_confi
                             o.on_monitors_changed(attached);
                         });
                     },
+                .on_mouse_hotkey = [self] { self->mouse_shortcut(); },
+                .on_mouse = [self](const osplay_mouse_event& event) { self->port.send_mouse(event); },
             },
             hotkey_of(*config));
         viewer->streams =
@@ -479,6 +555,22 @@ osplay_engine_result osplay_engine_viewer_set_visible(osplay_engine_viewer* view
             return OSPLAY_ENGINE_ERROR_INVALID_ARGUMENT;
         }
         viewer->orchestrator->set_visible(visible == 1);
+        return OSPLAY_ENGINE_OK;
+    });
+}
+
+osplay_engine_result osplay_engine_viewer_toggle_mouse_control(osplay_engine_viewer* viewer) {
+    return guarded([&] {
+        return viewer == nullptr ? OSPLAY_ENGINE_ERROR_INVALID_ARGUMENT : viewer->toggle_mouse_control();
+    });
+}
+
+osplay_engine_result osplay_engine_viewer_cancel_mouse_control(osplay_engine_viewer* viewer) {
+    return guarded([&] {
+        if (viewer == nullptr) {
+            return OSPLAY_ENGINE_ERROR_INVALID_ARGUMENT;
+        }
+        viewer->cancel_mouse_control();
         return OSPLAY_ENGINE_OK;
     });
 }

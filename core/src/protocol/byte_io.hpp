@@ -23,6 +23,14 @@ public:
     [[nodiscard]] bool u16(std::uint16_t& out) { return little_endian(out); }
     [[nodiscard]] bool u32(std::uint32_t& out) { return little_endian(out); }
     [[nodiscard]] bool u64(std::uint64_t& out) { return little_endian(out); }
+    [[nodiscard]] bool i16(std::int16_t& out) {
+        std::uint16_t raw = 0;
+        if (!little_endian(raw)) {
+            return false;
+        }
+        out = static_cast<std::int16_t>(raw);
+        return true;
+    }
     [[nodiscard]] bool i32(std::int32_t& out) {
         std::uint32_t raw = 0;
         if (!little_endian(raw)) {
@@ -77,6 +85,7 @@ public:
     void u16(std::uint16_t value) { little_endian(value); }
     void u32(std::uint32_t value) { little_endian(value); }
     void u64(std::uint64_t value) { little_endian(value); }
+    void i16(std::int16_t value) { little_endian(static_cast<std::uint16_t>(value)); }
     void i32(std::int32_t value) { little_endian(static_cast<std::uint32_t>(value)); }
     void bytes(std::span<const std::uint8_t> data) {
         if (reserve(data.size())) {

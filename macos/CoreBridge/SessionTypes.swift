@@ -435,6 +435,35 @@ public enum SessionLogLevel: Sendable {
 }
 
 /// Everything a session reports, in the order the core reported it.
+/// Mouse coordinates are normalized over the Windows viewer's presentation surface.
+public struct ViewerMouseEvent: Sendable, Equatable {
+    public enum Kind: Sendable { case move, buttonDown, buttonUp, scroll }
+
+    public let streamID: UInt8
+    public let kind: Kind
+    public let x: UInt16
+    public let y: UInt16
+    public let button: UInt8
+    public let wheelX: Int16
+    public let wheelY: Int16
+
+    init?(_ raw: osplay_mouse_event) {
+        switch raw.kind {
+        case OSPLAY_MOUSE_MOVE: kind = .move
+        case OSPLAY_MOUSE_BUTTON_DOWN: kind = .buttonDown
+        case OSPLAY_MOUSE_BUTTON_UP: kind = .buttonUp
+        case OSPLAY_MOUSE_SCROLL: kind = .scroll
+        default: return nil
+        }
+        streamID = raw.stream_id
+        x = raw.x
+        y = raw.y
+        button = raw.button
+        wheelX = raw.wheel_x
+        wheelY = raw.wheel_y
+    }
+}
+
 public enum SessionEvent: Sendable {
     /// `reason` is set when the session closed because of an error.
     case state(SessionState, reason: CoreError?)
@@ -458,6 +487,10 @@ public enum SessionEvent: Sendable {
     case cursorShape(CursorShape)
     /// Viewer: the newest cursor position.
     case cursorPosition(CursorPosition)
+    /// A Windows viewer requests or cancels host mouse control.
+    case mouseControlRequested(Bool)
+    case mouseControlChanged(Bool)
+    case mouseEvent(ViewerMouseEvent)
     case statistics(SessionStatistics)
     case log(SessionLogLevel, String)
     /// The peer asks to reverse the roles: answer with `answerRoleSwap` (the key names the peer to

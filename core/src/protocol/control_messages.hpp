@@ -39,6 +39,9 @@ enum class ControlType : std::uint8_t {
     RoleSwap = 0x14,
     AudioConfig = 0x15,
     AudioStop = 0x16,
+    MouseControlRequest = 0x17,
+    MouseControlState = 0x18,
+    MouseEvent = 0x19,
 };
 
 enum class Role : std::uint8_t { Host = 1, Viewer = 2 };
@@ -68,6 +71,7 @@ enum class ByeReason : std::uint8_t {
 enum class RoleSwapStep : std::uint8_t { Request = 1, Accept = 2, Refuse = 3 };
 enum class RoleSwapRefusal : std::uint8_t { None = 0, CannotHost = 1, Busy = 2 };
 enum class AudioCodec : std::uint8_t { Opus = 1 };
+enum class MouseEventKind : std::uint8_t { Move = 0, ButtonDown = 1, ButtonUp = 2, Scroll = 3 };
 
 inline constexpr std::uint32_t kCodecH264AnnexB = 1U << 0U;
 inline constexpr std::uint8_t kCapabilitySendsCursor = 1U << 0U;
@@ -75,6 +79,8 @@ inline constexpr std::uint8_t kCapabilityRendersCursor = 1U << 1U;
 /// Protocol 1.3: the viewer plays the host's sound. Sent only to a peer of 1.3 or later, whose
 /// decoder accepts the bit; older peers refuse unknown flags.
 inline constexpr std::uint8_t kCapabilityPlaysAudio = 1U << 2U;
+/// Protocol 1.4: Windows viewer requests mouse control and the Mac host can grant it.
+inline constexpr std::uint8_t kCapabilityMouseControl = 1U << 3U;
 
 using SessionToken = std::array<std::uint8_t, kSessionTokenSize>;
 
@@ -266,6 +272,33 @@ struct AudioStop {
     bool operator==(const AudioStop&) const = default;
 };
 
+struct MouseControlRequest {
+    static constexpr ControlType kType = ControlType::MouseControlRequest;
+    std::uint32_t request_id = 0;
+    bool enabled = false;
+    bool operator==(const MouseControlRequest&) const = default;
+};
+
+struct MouseControlState {
+    static constexpr ControlType kType = ControlType::MouseControlState;
+    std::uint32_t request_id = 0;
+    bool enabled = false;
+    bool operator==(const MouseControlState&) const = default;
+};
+
+struct MouseEvent {
+    static constexpr ControlType kType = ControlType::MouseEvent;
+    std::uint32_t request_id = 0;
+    std::uint8_t stream_id = 0;
+    MouseEventKind kind = MouseEventKind::Move;
+    std::uint16_t x = 0;
+    std::uint16_t y = 0;
+    std::uint8_t button = 0;
+    std::int16_t wheel_x = 0;
+    std::int16_t wheel_y = 0;
+    bool operator==(const MouseEvent&) const = default;
+};
+
 /// Frame durations Opus encodes, in microseconds.
 [[nodiscard]] constexpr bool is_opus_frame_duration(std::uint16_t duration_us) {
     return duration_us == 2'500 || duration_us == 5'000 || duration_us == 10'000 ||
@@ -276,7 +309,7 @@ using ControlMessage =
     std::variant<Hello, HandshakeMessage, PairingConfirm, Capabilities, ViewerMonitors,
                  StreamConfig, StreamStart, StreamPause, StreamResume, StreamStop, KeyframeRequest,
                  Nack, ReceiverReport, Ping, Pong, Heartbeat, PeerError, Bye, MediaSetup, RoleSwap,
-                 AudioConfig, AudioStop>;
+                 AudioConfig, AudioStop, MouseControlRequest, MouseControlState, MouseEvent>;
 
 [[nodiscard]] ControlType type_of(const ControlMessage& message);
 

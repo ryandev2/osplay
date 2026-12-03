@@ -122,6 +122,12 @@ final class ConnectionViewModel {
     /// The virtual displays every viewer of this Mac shares.
     private let displayBudget = DisplayBudget()
     private let cursorRouter = ThreeScreenCursorRouter()
+    private let remoteMouse = RemoteMouseInput()
+    private(set) var mouseControlRequest: ConnectedViewer?
+    private(set) var mouseControlViewer: ConnectedViewer?
+    private(set) var mouseNeedsAccessibility = false
+    private var mouseSessionActive = true
+    private var mouseScreenLocked = false
     private var hostConnections: [HostConnection] = []
     private var advertising: (any Advertising)?
     /// While sharing: the iPads on the USB cable, and the pauses before one is tried again.
@@ -162,6 +168,7 @@ final class ConnectionViewModel {
     /// This Mac closed the session itself (sleep, display change) and resumes it afterwards.
     private var resumesAfterClose = false
     @ObservationIgnored private var systemObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var screenLockObservers: [NSObjectProtocol] = []
     @ObservationIgnored private let networkMonitor = NWPathMonitor()
     private var networkUse = NetworkUseGate()
     private var deferredMode: Mode?
@@ -382,7 +389,76 @@ final class ConnectionViewModel {
     /// Ends the session with this computer only; the others go on.
     func disconnect(_ connected: ConnectedViewer) {
         guard let connection = hostConnections.first(where: { $0.viewer?.id == connected.id }) else { return }
+        revokeMouseControl(connection.id)
         Task { [session = connection.session] in await session.stop() }
+    }
+
+    func answerMouseControl(_ allowed: Bool) {
+        guard let requested = mouseControlRequest,
+            let connection = hostConnections.first(where: { $0.id == requested.id })
+        else { return }
+        if !allowed || !canAcceptWindowsMouse {
+            revokeMouseControl(requested.id)
+            return
+        }
+        guard remoteMouse.requestPermission() else {
+            mouseNeedsAccessibility = true
+            return
+        }
+        mouseControlRequest = nil
+        mouseNeedsAccessibility = false
+        mouseControlViewer = requested
+        Task { [weak self, session = connection.session] in
+            do throws(CoreError) {
+                try await session.setMouseControl(true)
+            } catch {
+                self?.clearMouseControl(requested.id)
+            }
+        }
+    }
+
+    func stopWindowsMouse() {
+        if let viewer = mouseControlViewer ?? mouseControlRequest { revokeMouseControl(viewer.id) }
+    }
+
+    private var canAcceptWindowsMouse: Bool {
+        mode == .sharing && mouseSessionActive && !mouseScreenLocked
+    }
+
+    private func receiveMouseRequest(_ enabled: Bool, from connection: HostConnection) {
+        guard let viewer = connection.viewer, viewer.platform == .windows,
+            hostConnections.contains(where: { $0 === connection })
+        else { return }
+        if !enabled {
+            clearMouseControl(connection.id)
+            return
+        }
+        guard mouseControlRequest?.id != connection.id, mouseControlViewer?.id != connection.id else { return }
+        guard canAcceptWindowsMouse, mouseControlRequest == nil, mouseControlViewer == nil else {
+            Task { try? await connection.session.setMouseControl(false) }
+            return
+        }
+        mouseNeedsAccessibility = false
+        mouseControlRequest = viewer
+        MenuWindow.open()
+    }
+
+    private func clearMouseControl(_ id: UUID) {
+        if mouseControlRequest?.id == id {
+            mouseControlRequest = nil
+            mouseNeedsAccessibility = false
+        }
+        if mouseControlViewer?.id == id {
+            remoteMouse.releaseAll()
+            mouseControlViewer = nil
+        }
+    }
+
+    private func revokeMouseControl(_ id: UUID) {
+        clearMouseControl(id)
+        if let connection = hostConnections.first(where: { $0.id == id }) {
+            Task { try? await connection.session.setMouseControl(false) }
+        }
     }
 
     /// Reverses the roles with the connected computer: this Mac hosts if it was the display, and
@@ -683,6 +759,7 @@ final class ConnectionViewModel {
     private func hostEnded(_ connection: HostConnection, failure: HostSessionError?) {
         // Gone already when sharing stopped on purpose.
         guard hostConnections.contains(where: { $0 === connection }) else { return }
+        clearMouseControl(connection.id)
         hostConnections.removeAll { $0 === connection }
         dropPairing(owner: connection.id)
         publishViewers()
@@ -744,6 +821,17 @@ final class ConnectionViewModel {
             publishViewers()
         case .statistics:
             break
+        case .mouseControlRequested(let enabled):
+            receiveMouseRequest(enabled, from: connection)
+        case .mouseControlChanged(let enabled):
+            if !enabled { clearMouseControl(connection.id) }
+        case .mouseInput(let mouse, let target):
+            guard mouseControlViewer?.id == connection.id else { return }
+            if canAcceptWindowsMouse, remoteMouse.hasPermission {
+                remoteMouse.apply(mouse, target: target)
+            } else {
+                revokeMouseControl(connection.id)
+            }
         case .roleSwapRequested(let key):
             let name = connection.viewer?.name ?? ""
             // With several computers connected the roles cannot be reversed.
@@ -804,6 +892,7 @@ final class ConnectionViewModel {
 
     /// Ends every host session and the advertisement.
     private func stopSharing() {
+        stopWindowsMouse()
         relistenTask?.cancel()
         relistenTask = nil
         usbTask?.cancel()
@@ -946,16 +1035,48 @@ final class ConnectionViewModel {
             workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { [weak self] in self?.didWake() }
             },
+            workspace.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) {
+                [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.mouseSessionActive = false
+                    self?.stopWindowsMouse()
+                }
+            },
+            workspace.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) {
+                [weak self] _ in
+                MainActor.assumeIsolated { self?.mouseSessionActive = true }
+            },
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+            ) { _ in
+                MainActor.assumeIsolated { [weak self] in self?.stopWindowsMouse() }
+            },
             NotificationCenter.default.addObserver(
                 forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
             ) { _ in
                 MainActor.assumeIsolated { [weak self] in self?.screensChanged() }
             },
         ]
+        let distributed = DistributedNotificationCenter.default()
+        screenLockObservers = [
+            distributed.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) {
+                [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.mouseScreenLocked = true
+                    self?.stopWindowsMouse()
+                }
+            },
+            distributed.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main)
+            {
+                [weak self] _ in
+                MainActor.assumeIsolated { self?.mouseScreenLocked = false }
+            },
+        ]
     }
 
     /// Tells the other computers this Mac is going away for a while; a viewer comes back after wake.
     private func willSleep() {
+        stopWindowsMouse()
         if let viewer {
             resumesAfterClose = true
             Task { await viewer.stopForSleep() }

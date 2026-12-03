@@ -30,6 +30,27 @@ struct MenuView: View {
                 RoleCards(connection: connection)
             }
 
+            if let request = connection.mouseControlRequest {
+                VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+                    Text("menu.mouse.request \(request.name)")
+                        .font(Theme.Typography.rowTitle)
+                    if connection.mouseNeedsAccessibility {
+                        Text("menu.mouse.accessibility")
+                            .foregroundStyle(Theme.Colors.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack {
+                        Button("menu.mouse.deny") { connection.answerMouseControl(false) }
+                        Button("menu.mouse.allow") { connection.answerMouseControl(true) }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+            } else if let controller = connection.mouseControlViewer {
+                LabeledContent("menu.mouse.active \(controller.name)") {
+                    Button("menu.mouse.stop", action: connection.stopWindowsMouse)
+                }
+            }
+
             switch connection.mode {
             case .off:
                 EmptyView()

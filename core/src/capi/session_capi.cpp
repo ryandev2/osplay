@@ -28,6 +28,11 @@ static_assert(OSPLAY_MAX_MONITORS == protocol::kMaxMonitors);
 static_assert(OSPLAY_MAX_STREAMS == protocol::kMaxStreams);
 static_assert(OSPLAY_CODEC_H264_ANNEX_B == protocol::kCodecH264AnnexB);
 static_assert(OSPLAY_CAPABILITY_PLAYS_AUDIO == protocol::kCapabilityPlaysAudio);
+static_assert(OSPLAY_CAPABILITY_MOUSE_CONTROL == protocol::kCapabilityMouseControl);
+static_assert(OSPLAY_MOUSE_MOVE == static_cast<int>(protocol::MouseEventKind::Move));
+static_assert(OSPLAY_MOUSE_BUTTON_DOWN == static_cast<int>(protocol::MouseEventKind::ButtonDown));
+static_assert(OSPLAY_MOUSE_BUTTON_UP == static_cast<int>(protocol::MouseEventKind::ButtonUp));
+static_assert(OSPLAY_MOUSE_SCROLL == static_cast<int>(protocol::MouseEventKind::Scroll));
 static_assert(OSPLAY_AUDIO_SAMPLE_RATE == protocol::kAudioSampleRate);
 static_assert(OSPLAY_PLATFORM_MACOS == static_cast<int>(protocol::Platform::MacOS) &&
               OSPLAY_PLATFORM_WINDOWS == static_cast<int>(protocol::Platform::Windows) &&
@@ -319,6 +324,32 @@ public:
         }
     }
 
+    void on_mouse_control_requested(bool enabled) override {
+        if (callbacks_.on_mouse_control_requested != nullptr) {
+            callbacks_.on_mouse_control_requested(callbacks_.context, enabled);
+        }
+    }
+
+    void on_mouse_control_changed(bool enabled) override {
+        if (callbacks_.on_mouse_control_changed != nullptr) {
+            callbacks_.on_mouse_control_changed(callbacks_.context, enabled);
+        }
+    }
+
+    void on_mouse_event(const protocol::MouseEvent& event) override {
+        if (callbacks_.on_mouse_event != nullptr) {
+            const osplay_mouse_event converted{.stream_id = event.stream_id,
+                                               .kind =
+                                                   static_cast<osplay_mouse_event_kind>(event.kind),
+                                               .x = event.x,
+                                               .y = event.y,
+                                               .button = event.button,
+                                               .wheel_x = event.wheel_x,
+                                               .wheel_y = event.wheel_y};
+            callbacks_.on_mouse_event(callbacks_.context, &converted);
+        }
+    }
+
     void on_audio_stopped() override {
         if (callbacks_.on_audio_stopped != nullptr) {
             callbacks_.on_audio_stopped(callbacks_.context);
@@ -449,6 +480,21 @@ osplay_result create_session(const osplay_session_config* config, const uint8_t*
     auto session_config = config_from(*config, role);
     if (!session_config) {
         return OSPLAY_ERROR_INVALID_ARGUMENT;
+    }
+    // Pairing grants video only. Offer mouse forwarding for the supported roles only when the
+    // platform can show consent and release buttons, or the Windows viewer can handle revocation.
+    const bool mac_host =
+        role == protocol::Role::Host && session_config->platform == protocol::Platform::MacOS &&
+        callbacks->on_mouse_control_requested != nullptr &&
+        callbacks->on_mouse_control_changed != nullptr && callbacks->on_mouse_event != nullptr;
+    const bool windows_viewer = role == protocol::Role::Viewer &&
+                                session_config->platform == protocol::Platform::Windows &&
+                                callbacks->on_mouse_control_changed != nullptr;
+    auto& flags = session_config->capabilities.flags;
+    if (mac_host || windows_viewer) {
+        flags |= protocol::kCapabilityMouseControl;
+    } else {
+        flags &= static_cast<std::uint8_t>(~protocol::kCapabilityMouseControl);
     }
     osplay::crypto::Key secret{};
     std::copy_n(secret_key, secret.size(), secret.begin());
@@ -898,6 +944,49 @@ osplay_result osplay_session_push_audio(osplay_session* session, const float* sa
             session->session->push_audio(std::span(samples, frames * channels), channels,
                                          capture_time_us);
         }
+        return OSPLAY_OK;
+    });
+}
+
+osplay_result osplay_session_request_mouse_control(osplay_session* session, bool enabled) {
+    return guarded([&]() -> osplay_result {
+        if (session == nullptr) {
+            return OSPLAY_ERROR_INVALID_ARGUMENT;
+        }
+        return to_status_result(session->session->request_mouse_control(enabled));
+    });
+}
+
+osplay_result osplay_session_set_mouse_control(osplay_session* session, bool enabled) {
+    return guarded([&]() -> osplay_result {
+        if (session == nullptr) {
+            return OSPLAY_ERROR_INVALID_ARGUMENT;
+        }
+        return to_status_result(session->session->set_mouse_control(enabled));
+    });
+}
+
+osplay_result osplay_session_push_mouse_event(osplay_session* session,
+                                              const osplay_mouse_event* event) {
+    return guarded([&]() -> osplay_result {
+        if (session == nullptr || event == nullptr || event->kind < OSPLAY_MOUSE_MOVE ||
+            event->kind > OSPLAY_MOUSE_SCROLL) {
+            return OSPLAY_ERROR_INVALID_ARGUMENT;
+        }
+        // The engine replaces this validation-only ID with the current granted request ID.
+        const protocol::MouseEvent converted{.request_id = 1,
+                                             .stream_id = event->stream_id,
+                                             .kind =
+                                                 static_cast<protocol::MouseEventKind>(event->kind),
+                                             .x = event->x,
+                                             .y = event->y,
+                                             .button = event->button,
+                                             .wheel_x = event->wheel_x,
+                                             .wheel_y = event->wheel_y};
+        if (!protocol::encode_control(converted)) {
+            return OSPLAY_ERROR_INVALID_ARGUMENT;
+        }
+        session->session->push_mouse_event(converted);
         return OSPLAY_OK;
     });
 }

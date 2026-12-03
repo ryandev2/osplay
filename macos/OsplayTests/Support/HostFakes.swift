@@ -34,6 +34,8 @@ final class FakeHostCore: HostCoreSession, @unchecked Sendable {
 
     func emit(_ event: SessionEvent) { continuation.yield(event) }
 
+    func setMouseControl(_ enabled: Bool) throws(CoreError) {}
+
     func configureStreams(_ streams: [StreamConfiguration]) throws(CoreError) {
         if let configureError { throw configureError }
         lock.withLock { configured.append(streams) }

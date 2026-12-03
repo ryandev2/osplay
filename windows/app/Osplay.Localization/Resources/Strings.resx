@@ -180,6 +180,21 @@
   <data name="DeviceIncompatible" xml:space="preserve">
     <value>Different Osplay version</value>
   </data>
+  <data name="ViewerMouseStart" xml:space="preserve">
+    <value>Use Windows mouse on Mac</value>
+  </data>
+  <data name="ViewerMouseWaiting" xml:space="preserve">
+    <value>Waiting for Mac approval · Cancel</value>
+  </data>
+  <data name="ViewerMouseStop" xml:space="preserve">
+    <value>Stop using Windows mouse on Mac</value>
+  </data>
+  <data name="ViewerMouseUnavailable" xml:space="preserve">
+    <value>This Mac’s Osplay does not support Windows mouse control. Update the Mac app and reconnect.</value>
+  </data>
+  <data name="ViewerMouseShortcut" xml:space="preserve">
+    <value>Toggle mouse control with Ctrl+Alt+Shift+M</value>
+  </data>
   <data name="ViewerHideShow" xml:space="preserve">
     <value>Hide or show the display</value>
   </data>

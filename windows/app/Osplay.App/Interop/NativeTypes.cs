@@ -35,6 +35,14 @@ internal enum EngineResult
     SoundUnavailable = 25,
 }
 
+/// <summary>The Windows viewer's mouse-control state.</summary>
+public enum ViewerMouseState : byte
+{
+    Off,
+    Waiting,
+    Active,
+}
+
 /// <summary>osplay_role_swap_answer.</summary>
 internal enum RoleSwapAnswer
 {
@@ -242,6 +250,8 @@ internal unsafe struct NativeViewerCallbacks
     public delegate* unmanaged[Cdecl]<nint, RoleSwapAnswer, byte*, void> OnRoleSwapAnswer;
     public delegate* unmanaged[Cdecl]<nint, void> OnMonitorsChanged;
     public delegate* unmanaged[Cdecl]<nint, byte, void> OnSound;
+    public delegate* unmanaged[Cdecl]<nint, ViewerMouseState, EngineResult, void> OnMouseControl;
+    public delegate* unmanaged[Cdecl]<nint, void> OnMouseShortcut;
 }
 
 /// <summary>osplay_stream_stats.</summary>

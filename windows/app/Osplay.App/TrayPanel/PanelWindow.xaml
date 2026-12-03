@@ -254,8 +254,12 @@
                      Content="{x:Static res:Strings.ViewerHideShow}" />
           <ui:Button Margin="{StaticResource Osplay.Thickness.ButtonGap}" Command="{Binding Connection.DisconnectCommand}"
                      Content="{x:Static res:Strings.TrayDisconnect}" />
-          <ui:Button Command="{Binding Connection.ToggleSoundMutedCommand}" Content="{Binding Connection.SoundToggleText}"
+          <ui:Button Margin="{StaticResource Osplay.Thickness.ButtonGap}" Command="{Binding Connection.ToggleSoundMutedCommand}"
+                     Content="{Binding Connection.SoundToggleText}"
                      Visibility="{Binding Connection.ReceivesSound, Converter={StaticResource Osplay.Converter.BooleanToVisibility}}" />
+          <ui:Button Command="{Binding Connection.ToggleMouseControlCommand}" Content="{Binding Connection.MouseControlText}"
+                     ToolTip="{x:Static res:Strings.ViewerMouseShortcut}"
+                     Visibility="{Binding Connection.IsStreaming, Converter={StaticResource Osplay.Converter.BooleanToVisibility}}" />
         </WrapPanel>
         <TextBlock Margin="{StaticResource Osplay.Thickness.ItemGap}" Text="{Binding Connection.HotkeyHint}"
                    Style="{StaticResource Osplay.Text.Caption}" />

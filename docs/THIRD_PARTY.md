@@ -84,3 +84,9 @@ Its catalog is made and signed on each PC by `AccessoryDriver.ps1` with PowerShe
 `New-FileCatalog` and a self-signed certificate whose private key is deleted after signing — the
 method [Zadig](https://zadig.akeo.ie)'s libwdi uses, written from the Windows documentation; no
 libwdi (LGPL) code is used. Decision: `DECISIONS.md`, 2026-10-30.
+
+## Osdrop mouse event construction
+
+`macos/Osplay/Services/Input/RemoteMouseInput.swift` adapts pointer event construction from
+[Osdrop v0.2.0](https://github.com/akinalpfdn/osdrop/tree/v0.2.0/macos/Osdrop/Services/Input).
+Copyright © 2026 Akinalp Fidan. The code is available under the [MIT license](../LICENSE).
