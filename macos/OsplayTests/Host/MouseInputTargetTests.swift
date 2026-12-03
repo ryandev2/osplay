@@ -35,6 +35,16 @@ struct RemoteMouseEventTests {
         }
     }
 
+    @Test("Held-wheel scrolling has a dead zone and a bounded speed in both axes")
+    func boundsAutoscrollSpeed() {
+        let anchor = CGPoint(x: 200, y: 200)
+        #expect(RemoteMouseInput.autoscrollDelta(from: anchor, to: CGPoint(x: 205, y: 207)) == .zero)
+        #expect(
+            RemoteMouseInput.autoscrollDelta(from: anchor, to: CGPoint(x: 221, y: 179)) == CGPoint(x: 3, y: -3))
+        #expect(
+            RemoteMouseInput.autoscrollDelta(from: anchor, to: CGPoint(x: -1000, y: 1900)) == CGPoint(x: -50, y: 50))
+    }
+
     @Test("Wheel notches become three lines at the remote pointer's exact location")
     func scrollsAtPointer() throws {
         let point = CGPoint(x: 1700, y: -240)

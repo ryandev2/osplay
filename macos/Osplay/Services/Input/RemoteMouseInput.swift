@@ -41,11 +41,15 @@ struct MouseInputTarget: Sendable {
 @MainActor
 final class RemoteMouseInput {
     static let eventTag: Int64 = 0x4F53_504D
+    private static let middleButton = UInt8(CGMouseButton.center.rawValue)
     private let source = CGEventSource(stateID: .privateState)
     private var held: [UInt8: Int64] = [:]
     private var clicks: (button: UInt8, point: CGPoint, time: TimeInterval, count: Int64)?
     private var lastPoint: CGPoint?
     private var requestedPermission = false
+    private var middlePress: (anchor: CGPoint, displayID: CGDirectDisplayID)?
+    private var middleScrollStarted = false
+    private var middleScrollTask: Task<Void, Never>?
 
     var hasPermission: Bool { AXIsProcessTrusted() }
 
@@ -64,16 +68,35 @@ final class RemoteMouseInput {
                 && (target.builtInLocation == nil || CGDisplayIsBuiltin(target.displayID) != 0)
             ? target.location(x: input.x, y: input.y, in: CGDisplayBounds(target.displayID)) : nil
         if input.kind == .buttonUp {
-            release(input.button, at: point ?? lastPoint)
+            if input.button == Self.middleButton, let middlePress {
+                let click = !middleScrollStarted && point != nil && target.displayID == middlePress.displayID
+                stopMiddlePress()
+                if click {
+                    press(input.button, at: middlePress.anchor)
+                    release(input.button, at: middlePress.anchor)
+                }
+            } else {
+                release(input.button, at: point ?? lastPoint)
+            }
             if let point { lastPoint = point }
             return
         }
         guard let point else { return }
         switch input.kind {
         case .move, .enterBuiltIn:
+            if let middlePress, target.displayID != middlePress.displayID { stopMiddlePress() }
             move(to: point)
         case .buttonDown:
-            press(input.button, at: point)
+            if input.button == Self.middleButton, held.isEmpty {
+                startMiddlePress(at: point, on: target.displayID)
+            } else {
+                // A chord uses the real buttons, including a pending middle press.
+                if let middlePress {
+                    if !middleScrollStarted { press(Self.middleButton, at: middlePress.anchor) }
+                    stopMiddlePress()
+                }
+                press(input.button, at: point)
+            }
         case .scroll:
             if lastPoint != point { move(to: point) }
             post(Self.scrollEvent(source: source, at: point, wheelX: input.wheelX, wheelY: input.wheelY))
@@ -81,6 +104,55 @@ final class RemoteMouseInput {
             break
         }
         lastPoint = point
+    }
+
+    private func startMiddlePress(at point: CGPoint, on displayID: CGDirectDisplayID) {
+        guard middlePress == nil else { return }
+        // A short release sends a regular middle click. A held press can start scrolling before
+        // either button event is posted, so a link under the anchor never opens by accident.
+        middlePress = (point, displayID)
+        middleScrollTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(260))
+                while !Task.isCancelled {
+                    guard self?.scrollFromMiddlePress() == true else { return }
+                    try await Task.sleep(for: .milliseconds(32))
+                }
+            } catch {
+                // Release and session shutdown cancel the gesture.
+            }
+        }
+    }
+
+    private func scrollFromMiddlePress() -> Bool {
+        guard let middlePress, let lastPoint, hasPermission else { return false }
+        let delta = Self.autoscrollDelta(from: middlePress.anchor, to: lastPoint)
+        guard delta != .zero else { return true }
+        middleScrollStarted = true
+        let event = CGEvent(
+            scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2,
+            wheel1: -Int32(delta.y), wheel2: -Int32(delta.x), wheel3: 0)
+        event?.location = middlePress.anchor
+        event?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        post(event)
+        return true
+    }
+
+    private func stopMiddlePress() {
+        middleScrollTask?.cancel()
+        middleScrollTask = nil
+        middlePress = nil
+        middleScrollStarted = false
+    }
+
+    static func autoscrollDelta(from anchor: CGPoint, to pointer: CGPoint) -> CGPoint {
+        func pixels(_ offset: CGFloat) -> CGFloat {
+            let distance = abs(offset) - 9
+            guard distance > 0 else { return 0 }
+            let speed = min(50, max(1, (distance / 4).rounded()))
+            return offset < 0 ? -speed : speed
+        }
+        return CGPoint(x: pixels(pointer.x - anchor.x), y: pixels(pointer.y - anchor.y))
     }
 
     static func scrollEvent(source: CGEventSource?, at point: CGPoint, wheelX: Int16, wheelY: Int16) -> CGEvent? {
@@ -95,6 +167,7 @@ final class RemoteMouseInput {
     }
 
     func releaseAll() {
+        stopMiddlePress()
         for button in held.keys.sorted() { release(button, at: lastPoint) }
         held.removeAll()
         clicks = nil
