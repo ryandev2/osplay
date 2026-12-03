@@ -6,8 +6,8 @@ import Foundation
 /// Protocol constants live in `core`, not here.
 extension Tunables {
     enum VirtualDisplay {
-        /// Mac host: up to two displays per viewer (DEVPLAN, MVP scope).
-        static let maximumDisplayCount = 2
+        /// Mac host: up to three displays per viewer, within the shared display budget.
+        static let maximumDisplayCount = 3
         /// Mac host: virtual displays across all viewers at once (DECISIONS.md, 2026-10-25).
         static let maximumTotalCount = 4
         static let pixelWidthRange = 640...7680
@@ -103,8 +103,8 @@ extension Tunables {
         /// A viewer monitor of unknown size (0 mm: a TV, a projector) is given the size its pixels
         /// have at this density times its scale, as a desktop monitor at 100% has about 96 dpi.
         static let unknownSizeDotsPerInch = 96.0
-        /// Streams never exceed this rate; 120 Hz capture runs at ~80 fps on a MacBook Air M3.
-        static let maximumRefreshMillihertz: UInt32 = 60_000
+        /// Upper bound for the requested rate. Capture, encoding and the link may deliver fewer frames.
+        static let maximumRefreshMillihertz: UInt32 = 165_000
     }
 
     enum Capture {

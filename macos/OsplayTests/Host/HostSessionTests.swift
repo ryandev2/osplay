@@ -52,13 +52,12 @@ struct HostSessionTests {
         let streams = try #require(harness.core.configuredStreams.first)
         #expect(streams.map(\.streamID) == [0, 1])
         #expect(streams.map(\.monitorID) == [3, 7])
-        // The 144 Hz monitor gets a 60 Hz display and stream (no high refresh before the MVP ships).
-        #expect(streams[1].width == 1920 && streams[1].refreshMillihertz == 60_000)
+        #expect(streams[1].width == 1920 && streams[1].refreshMillihertz == 144_000)
         #expect(streams[0].bitrateKbps == QualityPreset.high.bitrateKbps(width: 2560, height: 1440, frameRate: 60))
-        #expect(harness.lender.lentMonitors.first?.map(\.refreshMillihertz) == [60_000, 60_000])
+        #expect(harness.lender.lentMonitors.first?.map(\.refreshMillihertz) == [60_000, 144_000])
         #expect(harness.captures.captures.map(\.configuration.displayID) == [200, 201])
         #expect(harness.captures.captures[0].configuration.width == 2560)
-        #expect(harness.encoders.encoders.map(\.configuration.frameRate) == [60, 60])
+        #expect(harness.encoders.encoders.map(\.configuration.frameRate) == [60, 144])
 
         await session.stop()
         #expect(await run.value == nil)
@@ -295,12 +294,18 @@ struct HostSessionTests {
         let session = harness.session()
         let run = Task { await session.run() }
         let third = MonitorDescription(
-            id: 9, widthPixels: 1280, heightPixels: 720, refreshMillihertz: 60_000, physicalWidthMillimeters: 300,
+            id: 9, widthPixels: 1280, heightPixels: 720, refreshMillihertz: 240_000, physicalWidthMillimeters: 300,
             physicalHeightMillimeters: 170, scalePercent: 100, name: "Third")
-        harness.core.emit(.viewerMonitors(monitors + [third]))
-        try await eventually { harness.core.configuredStreams.count == 1 }
+        let fourth = MonitorDescription(
+            id: 10, widthPixels: 1920, heightPixels: 1080, refreshMillihertz: 60_000, physicalWidthMillimeters: 300,
+            physicalHeightMillimeters: 170, scalePercent: 100, name: "Fourth")
+        harness.core.emit(.viewerMonitors(monitors + [third, fourth]))
+        try await eventually { harness.captures.captures.count == 3 }
 
-        #expect(harness.lender.lentMonitors.first?.count == Tunables.VirtualDisplay.maximumDisplayCount)
+        let streams = try #require(harness.core.configuredStreams.first)
+        #expect(streams.map(\.monitorID) == [3, 7, 9])
+        #expect(streams.map(\.refreshMillihertz) == [60_000, 144_000, 165_000])
+        #expect(harness.lender.lentMonitors.first?.map(\.id) == [3, 7, 9])
         await session.stop()
         _ = await run.value
     }

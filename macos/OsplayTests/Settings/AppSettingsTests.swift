@@ -19,7 +19,7 @@ struct AppSettingsTests {
     func defaults() throws {
         let settings = AppSettings(defaults: try freshDefaults())
         #expect(settings.qualityPreset == .high)
-        #expect(settings.streamSize == .hd1080)
+        #expect(settings.streamSize == .native)
         #expect(settings.viewerHotkey == Tunables.Viewer.toggleHotkey)
         #expect(!settings.showsStatsOverlay)
         #expect(settings.playsSound, "a Mac plays the other computer's sound unless the user turns it off")

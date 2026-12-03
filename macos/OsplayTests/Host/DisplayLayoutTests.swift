@@ -30,6 +30,20 @@ struct DisplayLayoutTests {
         #expect(result.origin == CGPoint(x: 1710, y: 0))
     }
 
+    @Test("Three monitors sit in a row above the Mac, with the center monitor over the Mac")
+    func threeMonitorRow() {
+        let monitors: [(id: UInt8, name: String, size: CGSize)] = [
+            (0, "Left", CGSize(width: 1920, height: 1080)),
+            (1, "Center", CGSize(width: 2560, height: 1440)),
+            (2, "Right", CGSize(width: 1920, height: 1080)),
+        ]
+        let row = DisplayLayout.defaultArrangement(for: monitors, main: main.size).map(\.frame)
+        #expect(row.map(\.maxY) == [0, 0, 0])
+        #expect(row[0].maxX == row[1].minX)
+        #expect(row[1].maxX == row[2].minX)
+        #expect(row[1].midX == main.midX)
+    }
+
     @Test("A saved arrangement is reused only for the same monitors at the same sizes")
     func savedArrangement() {
         let monitors: [(id: UInt8, name: String, size: CGSize)] = [

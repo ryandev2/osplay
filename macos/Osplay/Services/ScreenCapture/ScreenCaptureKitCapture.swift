@@ -51,7 +51,8 @@ final class ScreenCaptureKitCapture: NSObject, ScreenCapturing, @unchecked Senda
         stream.height = configuration.height
         stream.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         stream.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
-        stream.colorSpaceName = CGColorSpace.itur_709
+        // Keep desktop sRGB tones through the viewer's BT.709 video-range to sRGB conversion.
+        stream.colorSpaceName = CGColorSpace.sRGB
         // A frame that arrives a little early must not be dropped: with an interval of exactly one
         // refresh, display timing jitter makes ScreenCaptureKit skip frames.
         stream.minimumFrameInterval = CMTime(

@@ -1,3 +1,4 @@
+import CoreGraphics
 import CoreMedia
 import Foundation
 import ScreenCaptureKit
@@ -14,6 +15,8 @@ struct ScreenCaptureKitCaptureTests {
         #expect(configuration.width == 2560)
         #expect(configuration.height == 1440)
         #expect(configuration.pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+        #expect(configuration.colorMatrix == CGDisplayStream.yCbCrMatrix_ITU_R_709_2)
+        #expect(configuration.colorSpaceName == CGColorSpace.sRGB)
         #expect(configuration.showsCursor)
         #expect(
             abs(configuration.minimumFrameInterval.seconds - 1.0 / (60 * Tunables.Capture.frameRateHeadroom)) < 0.000_01

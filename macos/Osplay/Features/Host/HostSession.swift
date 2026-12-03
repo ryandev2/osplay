@@ -350,8 +350,7 @@ actor HostSession {
         heldDisplays = 0
     }
 
-    /// High refresh streams come after the MVP (DEVPLAN): a 120 Hz monitor gets a 60 Hz display and
-    /// stream, which this Mac captures and encodes at full rate.
+    /// Keep the viewer monitor’s native refresh rate up to the Mac host’s stream limit.
     static func capped(_ monitor: MonitorDescription) -> MonitorDescription {
         MonitorDescription(
             id: monitor.id, widthPixels: monitor.widthPixels, heightPixels: monitor.heightPixels,

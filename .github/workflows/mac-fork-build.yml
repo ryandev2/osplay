@@ -1,0 +1,51 @@
+name: Mac fork build
+
+on:
+  push:
+    branches: [feat/three-monitor-streaming]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Generate the Xcode project
+        working-directory: macos
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Test the macOS app
+        working-directory: macos
+        run: |
+          xcodebuild -project Osplay.xcodeproj -scheme Osplay -destination 'platform=macOS' \
+            -derivedDataPath DerivedData -resultBundlePath ForkTests.xcresult -quiet test
+
+      - name: Build and verify the Mac test app
+        working-directory: macos
+        run: |
+          xcodebuild -project Osplay.xcodeproj -scheme Osplay -configuration Release \
+            -destination 'platform=macOS' -derivedDataPath DerivedData -quiet build
+          app=DerivedData/Build/Products/Release/Osplay.app
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/Osplay-Mac-fork.zip"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
+        with:
+          name: Osplay-Mac-fork
+          path: ${{ runner.temp }}/Osplay-Mac-fork.zip
+          if-no-files-found: error
+
+      - name: Show test failures
+        if: failure()
+        working-directory: macos
+        run: |
+          if [ -d ForkTests.xcresult ]; then
+            xcrun xcresulttool get test-results summary --path ForkTests.xcresult
+          fi

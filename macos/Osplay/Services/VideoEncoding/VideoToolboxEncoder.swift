@@ -148,11 +148,15 @@ final class VideoToolboxEncoder: VideoEncoding, @unchecked Sendable {
             (kVTCompressionPropertyKey_ExpectedFrameRate, configuration.frameRate as CFNumber),
             // Keyframes come on request (stream start, loss); a periodic one is only a safety net.
             (kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, tunables.maximumKeyframeInterval as CFNumber),
-            // Signalled in the stream so the viewer decodes ScreenCaptureKit's BT.709 colors correctly.
+            // ScreenCaptureKit uses desktop sRGB tones with BT.709 primaries and matrix.
             (kVTCompressionPropertyKey_ColorPrimaries, kCVImageBufferColorPrimaries_ITU_R_709_2),
-            (kVTCompressionPropertyKey_TransferFunction, kCVImageBufferTransferFunction_ITU_R_709_2),
+            (kVTCompressionPropertyKey_TransferFunction, kCVImageBufferTransferFunction_sRGB),
             (kVTCompressionPropertyKey_YCbCrMatrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2),
-            (kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue),
+            // High-refresh streams have a smaller realtime encoding budget per frame.
+            (
+                kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality,
+                configuration.frameRate > 60 ? kCFBooleanTrue : kCFBooleanFalse
+            ),
             (
                 kVTCompressionPropertyKey_DataRateLimits,
                 [Double(bitsPerSecond) * tunables.peakBitrateFactor / 8, 1.0] as CFArray

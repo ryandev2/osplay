@@ -29,15 +29,20 @@ enum DisplayLayout {
         return aligned(best, among: fixed)
     }
 
-    /// The default row: every monitor to the right of the main display, tops aligned, in the
-    /// viewer's order (left to right on the viewer).
+    /// Put three monitors above the Mac in the viewer's left-to-right order, with the center
+    /// monitor touching the Mac. Smaller setups keep their usual row to the right.
     static func defaultArrangement(
         for monitors: [(id: UInt8, name: String, size: CGSize)], main: CGSize
     ) -> [ArrangedMonitor] {
+        let sitsAboveMac = monitors.count == 3
         var x = main.width
+        if sitsAboveMac {
+            x = ((main.width - monitors[1].size.width) / 2).rounded() - monitors[0].size.width
+        }
         return monitors.map { monitor in
             defer { x += monitor.size.width }
-            return ArrangedMonitor(id: monitor.id, name: monitor.name, size: monitor.size, origin: CGPoint(x: x, y: 0))
+            let y = sitsAboveMac ? -monitor.size.height : 0
+            return ArrangedMonitor(id: monitor.id, name: monitor.name, size: monitor.size, origin: CGPoint(x: x, y: y))
         }
     }
 
