@@ -125,6 +125,9 @@ final class ConnectionViewModel {
     private let remoteMouse = RemoteMouseInput()
     private(set) var mouseControlRequest: ConnectedViewer?
     private(set) var mouseRequestSupportsBuiltInDisplay = false
+    var mouseRequestIncludesBuiltInDisplay = true
+    var mouseRequestRememberApproval = false
+    private var mouseAccessibilityTask: Task<Void, Never>?
     private(set) var mouseControlViewer: ConnectedViewer?
     private(set) var mouseNeedsAccessibility = false
     private var mouseUsesBuiltInDisplay = false
@@ -395,7 +398,7 @@ final class ConnectionViewModel {
         Task { [session = connection.session] in await session.stop() }
     }
 
-    func answerMouseControl(_ allowed: Bool, allowsBuiltInDisplay: Bool = false) {
+    func answerMouseControl(_ allowed: Bool) {
         guard let requested = mouseControlRequest,
             let connection = hostConnections.first(where: { $0.id == requested.id })
         else { return }
@@ -403,22 +406,55 @@ final class ConnectionViewModel {
             revokeMouseControl(requested.id)
             return
         }
-        guard remoteMouse.requestPermission() else {
-            mouseNeedsAccessibility = true
+        let includesBuiltInDisplay = mouseRequestIncludesBuiltInDisplay && mouseRequestSupportsBuiltInDisplay
+        let remember = mouseRequestRememberApproval
+        if remoteMouse.requestPermission() {
+            approveMouseControl(connection, includesBuiltInDisplay: includesBuiltInDisplay, remember: remember)
             return
         }
-        let useBuiltInDisplay = allowsBuiltInDisplay && mouseRequestSupportsBuiltInDisplay
-        mouseControlRequest = nil
-        mouseRequestSupportsBuiltInDisplay = false
-        mouseNeedsAccessibility = false
+        mouseNeedsAccessibility = true
+        mouseAccessibilityTask?.cancel()
+        mouseAccessibilityTask = Task { [weak self] in
+            for _ in 0..<45 {
+                do { try await Task.sleep(for: Tunables.Onboarding.pollInterval) } catch { return }
+                guard let self, self.mouseControlRequest?.id == connection.id else { return }
+                if self.remoteMouse.hasPermission {
+                    self.approveMouseControl(
+                        connection, includesBuiltInDisplay: includesBuiltInDisplay, remember: remember)
+                    return
+                }
+            }
+        }
+    }
+
+    private func approveMouseControl(_ connection: HostConnection, includesBuiltInDisplay: Bool, remember: Bool) {
+        guard let requested = mouseControlRequest, requested.id == connection.id,
+            canAcceptWindowsMouse, remoteMouse.hasPermission
+        else { return }
+        let rememberedDeviceID = remember ? pairedMouseDeviceID(connection) : nil
+        clearMouseControl(connection.id)
         mouseControlViewer = requested
-        mouseUsesBuiltInDisplay = useBuiltInDisplay
+        mouseUsesBuiltInDisplay = includesBuiltInDisplay
         Task { [weak self, session = connection.session] in
             do throws(CoreError) {
-                try await session.setMouseControl(true, allowsBuiltInDisplay: useBuiltInDisplay)
+                try await session.setMouseControl(true, allowsBuiltInDisplay: includesBuiltInDisplay)
+                guard let self, let rememberedDeviceID, self.mouseControlViewer?.id == requested.id else { return }
+                self.dependencies.settings.rememberedMouseApproval = .init(
+                    deviceID: rememberedDeviceID, includesBuiltInDisplay: includesBuiltInDisplay)
             } catch {
                 self?.clearMouseControl(requested.id)
             }
+        }
+    }
+
+    private func pairedMouseDeviceID(_ connection: HostConnection) -> String? {
+        guard let key = connection.peer.key, case .trusted = trust.trust(key) else { return nil }
+        return DeviceIdentity.deviceID(publicKey: key)
+    }
+
+    func openMouseAccessibilitySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
         }
     }
 
@@ -448,11 +484,25 @@ final class ConnectionViewModel {
         mouseNeedsAccessibility = false
         mouseControlRequest = viewer
         mouseRequestSupportsBuiltInDisplay = supportsBuiltInDisplay
-        MenuWindow.open()
+        let deviceID = pairedMouseDeviceID(connection)
+        let savedApproval = dependencies.settings.rememberedMouseApproval
+        let approval = savedApproval.flatMap { $0.deviceID == deviceID ? $0 : nil }
+        mouseRequestIncludesBuiltInDisplay = approval?.includesBuiltInDisplay ?? true
+        mouseRequestRememberApproval = approval != nil || (deviceID != nil && savedApproval == nil)
+        if let approval, remoteMouse.hasPermission {
+            approveMouseControl(
+                connection, includesBuiltInDisplay: approval.includesBuiltInDisplay && supportsBuiltInDisplay,
+                remember: false)
+        } else {
+            mouseNeedsAccessibility = approval != nil
+            MenuWindow.open()
+        }
     }
 
     private func clearMouseControl(_ id: UUID) {
         if mouseControlRequest?.id == id {
+            mouseAccessibilityTask?.cancel()
+            mouseAccessibilityTask = nil
             mouseControlRequest = nil
             mouseRequestSupportsBuiltInDisplay = false
             mouseNeedsAccessibility = false
@@ -532,14 +582,28 @@ final class ConnectionViewModel {
         _ = prepare()
     }
 
+    func hasRememberedMouseApproval(for peer: TrustedPeer) -> Bool {
+        dependencies.settings.rememberedMouseApproval?.deviceID == DeviceIdentity.deviceID(publicKey: peer.publicKey)
+    }
+
+    func forgetMouseApproval(for peer: TrustedPeer) {
+        guard hasRememberedMouseApproval(for: peer) else { return }
+        dependencies.settings.rememberedMouseApproval = nil
+        for connection in hostConnections where connection.peer.key == peer.publicKey {
+            revokeMouseControl(connection.id)
+        }
+    }
+
     /// Refused from now on; a session with it ends at once.
     func revoke(_ peer: TrustedPeer) {
+        forgetMouseApproval(for: peer)
         update { () throws(KeyStoreError) in try trust.revoke(peer.publicKey) }
         endSessions(with: peer.publicKey)
     }
 
     /// Forgotten: its next connection pairs again. A session with it ends at once.
     func remove(_ peer: TrustedPeer) {
+        forgetMouseApproval(for: peer)
         update { () throws(KeyStoreError) in try trust.remove(peer.publicKey) }
         endSessions(with: peer.publicKey)
     }

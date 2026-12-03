@@ -3,7 +3,7 @@
 // Viewer side of the audio stream (PROTOCOL.md "Audio"). Packets go in on the session thread; the
 // platform's audio device reads PCM on its own thread. In between sits a jitter buffer: it plays
 // packets in order, conceals lost ones with Opus' own concealment, holds a small reserve before
-// playing (more after the network let it run dry, less again once the network calms down), and
+// playing (more after repeated late packets or an underrun, less once the network calms down), and
 // keeps that reserve by playing up to 0.2 % faster or slower, so the host's and the viewer's sample
 // clocks never drift apart.
 
@@ -32,9 +32,9 @@ struct AudioPlayoutTunables {
     /// Audio held before playing starts, and the least the reserve is lowered to.
     Microseconds target_delay{30'000};
     Microseconds max_target_delay{200'000};
-    /// The reserve grows by this each time it ran dry.
+    /// The reserve grows by this on an underrun or a review that finds repeated late packets.
     Microseconds target_step{20'000};
-    /// This often the reserve is lowered to the smallest one seen in that time plus a margin.
+    /// How often to review the reserve. A calm interval can lower it using the minimum depth.
     Microseconds review_interval{10'000'000};
     Microseconds review_margin{15'000};
     /// While playing, more than this above the reserve is dropped at once (a burst after a stall).
@@ -96,6 +96,8 @@ private:
     static constexpr std::size_t kMaxDecodedFrames = 5'760;
     /// Smooth the transition into and out of a gap over 1 ms, without buffering PCM.
     static constexpr std::size_t kFadeFrames = protocol::kAudioSampleRate / 1'000;
+    /// Ignore an incidental late packet without making the reserve unstable.
+    static constexpr std::uint64_t kLatePacketsToGrow = 3;
     static constexpr double kNoDepth = std::numeric_limits<double>::infinity();
 
     struct Slot {
@@ -154,6 +156,7 @@ private:
     TimePoint last_update_;
     double min_depth_us_ = kNoDepth; ///< smallest reserve while playing, this review interval
     TimePoint review_started_;
+    std::uint64_t late_at_review_start_ = 0;
 
     AudioPlayoutStats counters_;
 };

@@ -224,6 +224,9 @@ private struct PeerRow: View {
                     .foregroundStyle(Theme.Colors.secondary)
                 Button("connection.revoke") { viewModel.revoke(peer) }
             }
+            if viewModel.hasRememberedMouseApproval(for: peer) {
+                Button("settings.devices.forgetMouse") { viewModel.forgetMouseApproval(for: peer) }
+            }
             Button("connection.remove", role: .destructive) { viewModel.remove(peer) }
         }
         .onAppear { name = peer.name }

@@ -45,10 +45,14 @@ final class RemoteMouseInput {
     private var held: [UInt8: Int64] = [:]
     private var clicks: (button: UInt8, point: CGPoint, time: TimeInterval, count: Int64)?
     private var lastPoint: CGPoint?
+    private var requestedPermission = false
 
     var hasPermission: Bool { AXIsProcessTrusted() }
 
     func requestPermission() -> Bool {
+        if hasPermission { return true }
+        guard !requestedPermission else { return false }
+        requestedPermission = true
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         return AXIsProcessTrustedWithOptions(options)
     }

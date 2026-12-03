@@ -216,6 +216,38 @@ TEST(AudioPlayout, APacketArrivingAfterItsTurnIsDroppedAsLate) {
     EXPECT_EQ(stats.concealed_frames, 1U);
 }
 
+TEST(AudioPlayout, RepeatedLatePacketsGrowTheReserveWithoutAnUnderrun) {
+    Player player;
+    const auto packets = encoded_tone(4'000);
+    constexpr std::size_t delay = 4;
+    const auto is_delayed = [](std::size_t packet) { return packet % 40 == 7; };
+    std::uint64_t concealed_at_start = 0;
+    std::uint64_t concealed_before_end = 0;
+    for (std::size_t i = 0; i < packets.size(); ++i) {
+        if (!is_delayed(i)) {
+            player.playout.push(packets[i].view());
+        }
+        if (i >= delay && is_delayed(i - delay)) {
+            player.playout.push(packets[i - delay].view());
+        }
+        player.now += milliseconds(10);
+        player.read();
+        if (i == 999) {
+            concealed_at_start = player.playout.stats().concealed_frames;
+        }
+        if (i == 2'999) {
+            concealed_before_end = player.playout.stats().concealed_frames;
+        }
+    }
+
+    const auto stats = player.playout.stats();
+    ASSERT_GT(concealed_at_start, 0U);
+    EXPECT_GT(stats.target, Microseconds{30'000});
+    EXPECT_LT(stats.concealed_frames - concealed_before_end, concealed_at_start);
+    EXPECT_EQ(stats.underruns, 0U);
+    EXPECT_EQ(player.silent_reads_after_start, 0);
+}
+
 TEST(AudioPlayout, AStallRefillsALargerReserveAndPlaysOn) {
     Player player;
     const auto packets = encoded_tone(300);

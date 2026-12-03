@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Builds the Windows installer, windows\build\installer\Osplay-Setup.exe.
+    Builds Osplay-Setup.exe and the one-click Osplay-Update.exe in windows\build\installer.
 .DESCRIPTION
     Builds the engine and the helper with the release preset and runs their tests, publishes the
     app self-contained, downloads the pinned Virtual Display Driver and UsbDk releases and checks
@@ -189,8 +189,31 @@ Invoke-Native $iscc @(
     (Join-Path $windows 'installer\Osplay.iss')
 )
 $installer = Join-Path $output 'Osplay-Setup.exe'
-# The installer is not code-signed, so the published hash is how a download can be checked.
-$installerHash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
-Set-Content -Path "$installer.sha256" -Value "$installerHash  Osplay-Setup.exe" -Encoding ascii
-Write-Host "Built $installer"
-Write-Host "SHA-256 $installerHash"
+
+Write-Host '==> One-click update'
+$launcher = Join-Path $output 'Osplay-Update.exe'
+$launcherSource = Join-Path $windows 'installer\Osplay-Update.cpp'
+$launcherResource = Join-Path $windows 'installer\Osplay-Update.rc'
+$compiledResource = Join-Path $output 'Osplay-Update.res'
+Push-Location $output
+try {
+    Invoke-Native rc.exe @('/nologo', '/fo', $compiledResource, '/I', $output, $launcherResource)
+    # MSVC's default asInvoker manifest leaves elevation to the embedded Inno Setup executable.
+    Invoke-Native cl.exe @(
+        '/nologo', '/std:c++20', '/O2', '/MT', '/W4', '/WX', '/EHsc', "/Fe$launcher",
+        $launcherSource, $compiledResource, '/link', '/SUBSYSTEM:WINDOWS', 'shell32.lib',
+        'user32.lib', 'ole32.lib'
+    )
+}
+finally {
+    Pop-Location
+}
+
+# Neither executable is code-signed, so publish SHA-256 digests alongside them.
+foreach ($executable in @($installer, $launcher)) {
+    $hash = (Get-FileHash $executable -Algorithm SHA256).Hash.ToLowerInvariant()
+    $name = Split-Path $executable -Leaf
+    Set-Content -Path "$executable.sha256" -Value "$hash  $name" -Encoding ascii
+    Write-Host "Built $executable"
+    Write-Host "SHA-256 $hash"
+}

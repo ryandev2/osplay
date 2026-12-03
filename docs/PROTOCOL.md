@@ -570,8 +570,8 @@ audio" in Capabilities, once streaming.
 2. Audio packets are not retransmitted and not acknowledged: a resent frame would arrive after its
    turn to play. The viewer conceals a lost frame with the decoder's own loss concealment.
 3. The viewer plays packets in audio_sequence order from a jitter buffer that holds a reserve before
-   it starts: **40 ms**, plus 20 ms each time the reserve runs dry (a frame is concealed three times
-   in a row with nothing newer received), up to 200 ms; every 10 s it lowers the reserve towards the
+   it starts: **30 ms** by default. It adds 20 ms after an underrun or after at least three late
+   arrivals in a 10 s window, up to 200 ms. Every 10 s of stable playback it lowers the reserve towards the
    smallest one it needed. A packet older than the one being played is dropped as late.
 4. The viewer's audio device runs on its own clock, so the viewer holds the reserve by playing up
    to 0.2 % faster or slower (resampling) and drops a burst that exceeds the reserve by more than

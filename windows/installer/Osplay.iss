@@ -97,6 +97,7 @@ const
 
 var
   RestartNeeded: Boolean;
+  InstallFailed: Boolean;
   UsbDkNeedsRestart: Boolean;
   UsbDkRemovalPending: Boolean;
   UninstallRestartNeeded: Boolean;
@@ -147,6 +148,7 @@ end;
 
 procedure ReportFailure(const MessageName: String; Code: Integer);
 begin
+  InstallFailed := True;
   SuppressibleMsgBox(FmtMessage(CustomMessage(MessageName), [IntToStr(Code)]), mbError, MB_OK, IDOK);
 end;
 
@@ -263,7 +265,14 @@ begin
   end;
 end;
 
+function IsOneClickUpdate: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:OSPLAYUPDATE|0}') = '1');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Code: Integer;
 begin
   if CurStep = ssPostInstall then
   begin
@@ -272,7 +281,22 @@ begin
     InstallUsbDk;
     InstallAccessoryDriver;
     AddFirewallRule;
+  end
+  else if (CurStep = ssDone) and IsOneClickUpdate and not RestartNeeded and not InstallFailed then
+  begin
+    { [Run] entries without postinstall execute before our driver and helper hooks. }
+    if not ExecAsOriginalUser(ExpandConstant('{app}\Osplay.exe'), '', ExpandConstant('{app}'),
+      SW_SHOWNORMAL, ewNoWait, Code) then
+      MsgBox('Osplay was updated. Windows could not reopen the app: ' + SysErrorMessage(Code),
+        mbInformation, MB_OK);
   end;
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  Result := 0;
+  if IsOneClickUpdate and InstallFailed then
+    Result := MsiFatalError;
 end;
 
 function NeedRestart: Boolean;

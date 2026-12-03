@@ -75,6 +75,15 @@ final class AppSettings {
         didSet { save(hiDPIChoices, forKey: Key.hiDPIChoices) }
     }
 
+    struct MouseApproval: Codable, Equatable {
+        let deviceID: String
+        let includesBuiltInDisplay: Bool
+    }
+
+    var rememberedMouseApproval: MouseApproval? {
+        didSet { save(rememberedMouseApproval, forKey: Key.mouseApproval) }
+    }
+
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -93,6 +102,7 @@ final class AppSettings {
         hasShownMenu = defaults.bool(forKey: Key.shownMenu)
         excludedDisplays = Self.load(Set<String>.self, from: defaults, forKey: Key.excludedDisplays) ?? []
         hiDPIChoices = Self.load([String: HiDPIChoice].self, from: defaults, forKey: Key.hiDPIChoices) ?? [:]
+        rememberedMouseApproval = Self.load(MouseApproval.self, from: defaults, forKey: Key.mouseApproval)
         arrangements = Self.load([String: [ArrangedMonitor]].self, from: defaults, forKey: Key.arrangements) ?? [:]
     }
 
@@ -145,6 +155,7 @@ final class AppSettings {
         static let onboarding = "hasCompletedOnboarding"
         static let playsSound = "playsSound"
         static let shownMenu = "hasShownMenu"
+        static let mouseApproval = "rememberedWindowsMouseApproval"
         static let arrangements = "displayArrangements"
         static let excludedDisplays = "excludedViewerDisplays"
         static let checksForUpdates = "checksForUpdates"

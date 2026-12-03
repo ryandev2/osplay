@@ -48,6 +48,21 @@ struct AppSettingsTests {
         #expect(reloaded.hasCompletedOnboarding)
     }
 
+    @Test("Remembered mouse approval preserves one device and clears when forgotten")
+    func persistsMouseApproval() throws {
+        let defaults = try freshDefaults()
+        let settings = AppSettings(defaults: defaults)
+        #expect(settings.rememberedMouseApproval == nil)
+        settings.rememberedMouseApproval = .init(deviceID: "pc-a", includesBuiltInDisplay: true)
+        let reopened = AppSettings(defaults: defaults)
+        #expect(reopened.rememberedMouseApproval == .init(deviceID: "pc-a", includesBuiltInDisplay: true))
+        reopened.rememberedMouseApproval = .init(deviceID: "pc-b", includesBuiltInDisplay: false)
+        let replaced = AppSettings(defaults: defaults)
+        #expect(replaced.rememberedMouseApproval == .init(deviceID: "pc-b", includesBuiltInDisplay: false))
+        replaced.rememberedMouseApproval = nil
+        #expect(AppSettings(defaults: defaults).rememberedMouseApproval == nil)
+    }
+
     @Test("Quality presets scale the bitrate and stay within the encoder's range")
     func presets() {
         let balanced = QualityPreset.balanced.bitrateKbps(width: 2560, height: 1440, frameRate: 60)

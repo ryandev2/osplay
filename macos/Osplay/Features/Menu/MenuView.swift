@@ -5,7 +5,7 @@ import SwiftUI
 /// The menu bar window (DEVPLAN Phase 11): role, nearby computers, the current session, quality,
 /// and the way to Settings.
 struct MenuView: View {
-    let connection: ConnectionViewModel
+    @Bindable var connection: ConnectionViewModel
     @Bindable var settings: AppSettings
     let updates: UpdatesViewModel
     let openOnboarding: () -> Void
@@ -39,19 +39,17 @@ struct MenuView: View {
                             .foregroundStyle(Theme.Colors.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    if connection.mouseRequestSupportsBuiltInDisplay {
+                        Toggle("menu.mouse.includeMacBook", isOn: $connection.mouseRequestIncludesBuiltInDisplay)
+                    }
+                    if connection.mouseNeedsAccessibility {
+                        Button("menu.mouse.openAccessibility", action: connection.openMouseAccessibilitySettings)
+                    }
+                    Toggle("menu.mouse.remember", isOn: $connection.mouseRequestRememberApproval)
                     HStack {
                         Button("menu.mouse.deny") { connection.answerMouseControl(false) }
-                        if !connection.mouseRequestSupportsBuiltInDisplay {
-                            Button("menu.mouse.allow") { connection.answerMouseControl(true) }
-                                .buttonStyle(.borderedProminent)
-                        }
-                    }
-                    if connection.mouseRequestSupportsBuiltInDisplay {
-                        Button("menu.mouse.allowShared") { connection.answerMouseControl(true) }
-                        Button("menu.mouse.allowBuiltIn") {
-                            connection.answerMouseControl(true, allowsBuiltInDisplay: true)
-                        }
-                        .buttonStyle(.borderedProminent)
+                        Button("menu.mouse.allow") { connection.answerMouseControl(true) }
+                            .buttonStyle(.borderedProminent)
                     }
                 }
             } else if let controller = connection.mouseControlViewer {

@@ -60,6 +60,7 @@ Status<Error> AudioPlayout::configure(const protocol::AudioConfig& config) {
     target_ = tunables_.target_delay;
     smoothed_us_ = 0.0;
     min_depth_us_ = kNoDepth;
+    late_at_review_start_ = counters_.late_packets;
     return Status<Error>::ok();
 }
 
@@ -182,6 +183,7 @@ void AudioPlayout::ran_dry(TimePoint now) {
     target_ = std::min(target_ + tunables_.target_step, tunables_.max_target_delay);
     min_depth_us_ = kNoDepth;
     review_started_ = now;
+    late_at_review_start_ = counters_.late_packets;
 }
 
 bool AudioPlayout::decode_next(TimePoint now) {
@@ -285,14 +287,21 @@ void AudioPlayout::review_target(TimePoint now) {
     if (now - review_started_ < tunables_.review_interval || min_depth_us_ == kNoDepth) {
         return;
     }
-    // The reserve never fell below the minimum seen: that much more than the margin was not needed.
-    const double spare_us = min_depth_us_ - static_cast<double>(tunables_.review_margin.count());
-    if (spare_us > 0) {
-        target_ = std::max(target_ - Microseconds{static_cast<std::int64_t>(spare_us)},
-                           tunables_.target_delay);
+    const auto late = counters_.late_packets - late_at_review_start_;
+    if (late >= kLatePacketsToGrow) {
+        // Concealment can hide repeated missed deadlines without an underrun. Raise the target and
+        // let the playback rate build the additional reserve without interrupting the audio.
+        target_ = std::min(target_ + tunables_.target_step, tunables_.max_target_delay);
+    } else if (late == 0) {
+        const double spare_us = min_depth_us_ - static_cast<double>(tunables_.review_margin.count());
+        if (spare_us > 0) {
+            target_ = std::max(target_ - Microseconds{static_cast<std::int64_t>(spare_us)},
+                               tunables_.target_delay);
+        }
     }
     min_depth_us_ = kNoDepth;
     review_started_ = now;
+    late_at_review_start_ = counters_.late_packets;
 }
 
 float AudioPlayout::sample(std::size_t frame, std::size_t channel) const {

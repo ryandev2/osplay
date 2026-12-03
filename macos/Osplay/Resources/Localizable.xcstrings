@@ -2058,34 +2058,34 @@
         }
       }
     },
-    "menu.mouse.allowBuiltIn" : {
+    "menu.mouse.includeMacBook" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Shared displays + MacBook"
+            "value" : "Include the MacBook display"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Paylaşılan ekranlar + MacBook"
+            "value" : "MacBook ekranını dahil et"
           }
         }
       }
     },
-    "menu.mouse.allowShared" : {
+    "menu.mouse.openAccessibility" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Shared displays only"
+            "value" : "Open Accessibility Settings…"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yalnızca paylaşılan ekranlar"
+            "value" : "Erişilebilirlik Ayarlarını Aç…"
           }
         }
       }
@@ -2120,6 +2120,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ bu Mac’in faresini denetlesin mi?"
+          }
+        }
+      }
+    },
+    "menu.mouse.remember" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remember for this PC"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu bilgisayar için hatırla"
           }
         }
       }
@@ -3101,6 +3117,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "İptal et, cihazı bundan sonra reddeder; açık bir oturum varsa onu da keser. Kaldır, cihazı unutur; bir sonraki bağlantısında yeniden eşleşir."
+          }
+        }
+      }
+    },
+    "settings.devices.forgetMouse" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forget mouse approval"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fare iznini unut"
           }
         }
       }

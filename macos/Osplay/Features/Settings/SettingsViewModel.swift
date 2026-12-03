@@ -144,6 +144,8 @@ final class SettingsViewModel {
     func rename(_ peer: TrustedPeer, to name: String) { connection.rename(peer, to: name) }
     func revoke(_ peer: TrustedPeer) { connection.revoke(peer) }
     func remove(_ peer: TrustedPeer) { connection.remove(peer) }
+    func hasRememberedMouseApproval(for peer: TrustedPeer) -> Bool { connection.hasRememberedMouseApproval(for: peer) }
+    func forgetMouseApproval(for peer: TrustedPeer) { connection.forgetMouseApproval(for: peer) }
 
     // MARK: Advanced
 
