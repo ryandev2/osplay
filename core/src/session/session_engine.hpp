@@ -135,6 +135,7 @@ public:
     /// Existing observers can ignore optional mouse forwarding.
     virtual void on_mouse_control_requested(bool /*enabled*/) {}
     virtual void on_mouse_control_changed(bool /*enabled*/) {}
+    virtual void on_mouse_builtin_exit() {}
     virtual void on_mouse_event(const protocol::MouseEvent& /*event*/) {}
     virtual void on_log(LogLevel level, std::string_view message) = 0;
 };
@@ -146,6 +147,9 @@ public:
     virtual void send_control(std::span<const std::uint8_t> frame) = 0;
     virtual void send_datagram(std::span<const std::uint8_t> datagram) = 0;
     /// Viewer: tags locally queued input for this grant, or stops accepting it when zero.
+    virtual void set_mouse_capabilities(std::uint8_t /*flags*/) {}
+    virtual void set_builtin_mouse_allowed(bool /*allowed*/) {}
+    virtual void set_mouse_target_visible_bottom(std::uint8_t /*stream_id*/, std::uint16_t /*y*/) {}
     virtual void set_outgoing_mouse_grant(std::uint32_t /*request_id*/) {}
     /// Viewer: send media to this UDP port on the host's address.
     virtual void set_media_destination_port(std::uint16_t port) = 0;
@@ -204,7 +208,11 @@ public:
     /// Host: no more sound (AudioStop).
     [[nodiscard]] Status<Error> stop_audio(TimePoint now);
     [[nodiscard]] Status<Error> request_mouse_control(bool enabled, TimePoint now);
-    [[nodiscard]] Status<Error> set_mouse_control(bool enabled, TimePoint now);
+    [[nodiscard]] Status<Error> set_mouse_control(bool enabled, TimePoint now,
+                                                  bool allows_builtin_display = false);
+    [[nodiscard]] Status<Error> leave_builtin_mouse_target(TimePoint now);
+    [[nodiscard]] Status<Error> set_mouse_target_visible_bottom(std::uint8_t stream_id,
+                                                                std::uint16_t y, TimePoint now);
     [[nodiscard]] Status<Error> push_mouse_event(protocol::MouseEvent event, TimePoint now);
     /// Viewer: where the platform reads the host's sound, from any thread; null on a host. It
     /// lives as long as the engine.
@@ -250,6 +258,10 @@ private:
     void handle_audio_config(const protocol::AudioConfig& config, TimePoint now);
     void handle_audio_stop();
     [[nodiscard]] bool supports_mouse_control() const;
+    [[nodiscard]] std::uint8_t negotiated_mouse_capabilities() const;
+    [[nodiscard]] bool supports_builtin_mouse_target() const;
+    [[nodiscard]] bool mouse_target_has_active_stream(const protocol::MouseEvent& event) const;
+    void handle_mouse_builtin_exit(const protocol::MouseBuiltinExit& exit);
     [[nodiscard]] bool has_active_mouse_stream(std::uint8_t stream_id) const;
     void handle_mouse_request(const protocol::MouseControlRequest& request, TimePoint now);
     void handle_mouse_state(const protocol::MouseControlState& state);
@@ -323,6 +335,8 @@ private:
     std::uint32_t mouse_request_id_ = 0;
     bool mouse_requested_ = false;
     bool mouse_granted_ = false;
+    bool mouse_builtin_allowed_ = false;
+    bool mouse_builtin_active_ = false;
     std::optional<TimePoint> mouse_event_window_;
     unsigned mouse_events_in_window_ = 0;
 

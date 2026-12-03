@@ -29,6 +29,12 @@ static_assert(OSPLAY_MAX_STREAMS == protocol::kMaxStreams);
 static_assert(OSPLAY_CODEC_H264_ANNEX_B == protocol::kCodecH264AnnexB);
 static_assert(OSPLAY_CAPABILITY_PLAYS_AUDIO == protocol::kCapabilityPlaysAudio);
 static_assert(OSPLAY_CAPABILITY_MOUSE_CONTROL == protocol::kCapabilityMouseControl);
+static_assert(OSPLAY_CAPABILITY_LOCAL_MOUSE_CURSOR == protocol::kCapabilityLocalMouseCursor);
+static_assert(OSPLAY_CAPABILITY_BUILTIN_MOUSE_TARGET == protocol::kCapabilityBuiltinMouseTarget);
+static_assert(OSPLAY_BUILTIN_MOUSE_TARGET == protocol::kBuiltinMouseTarget);
+static_assert(OSPLAY_MAX_RELATIVE_MOUSE_DELTA == protocol::kMaxRelativeMouseDelta);
+static_assert(OSPLAY_MOUSE_ENTER_BUILTIN ==
+              static_cast<int>(protocol::MouseEventKind::EnterBuiltin));
 static_assert(OSPLAY_MOUSE_MOVE == static_cast<int>(protocol::MouseEventKind::Move));
 static_assert(OSPLAY_MOUSE_BUTTON_DOWN == static_cast<int>(protocol::MouseEventKind::ButtonDown));
 static_assert(OSPLAY_MOUSE_BUTTON_UP == static_cast<int>(protocol::MouseEventKind::ButtonUp));
@@ -336,6 +342,12 @@ public:
         }
     }
 
+    void on_mouse_builtin_exit() override {
+        if (callbacks_.on_mouse_builtin_exit != nullptr) {
+            callbacks_.on_mouse_builtin_exit(callbacks_.context);
+        }
+    }
+
     void on_mouse_event(const protocol::MouseEvent& event) override {
         if (callbacks_.on_mouse_event != nullptr) {
             const osplay_mouse_event converted{.stream_id = event.stream_id,
@@ -494,7 +506,13 @@ osplay_result create_session(const osplay_session_config* config, const uint8_t*
     if (mac_host || windows_viewer) {
         flags |= protocol::kCapabilityMouseControl;
     } else {
-        flags &= static_cast<std::uint8_t>(~protocol::kCapabilityMouseControl);
+        constexpr std::uint8_t mouse_flags = protocol::kCapabilityMouseControl |
+                                             protocol::kCapabilityLocalMouseCursor |
+                                             protocol::kCapabilityBuiltinMouseTarget;
+        flags &= static_cast<std::uint8_t>(~mouse_flags);
+    }
+    if (windows_viewer && callbacks->on_mouse_builtin_exit == nullptr) {
+        flags &= static_cast<std::uint8_t>(~protocol::kCapabilityBuiltinMouseTarget);
     }
     osplay::crypto::Key secret{};
     std::copy_n(secret_key, secret.size(), secret.begin());
@@ -958,19 +976,61 @@ osplay_result osplay_session_request_mouse_control(osplay_session* session, bool
 }
 
 osplay_result osplay_session_set_mouse_control(osplay_session* session, bool enabled) {
+    return osplay_session_set_mouse_control_with_builtin(session, enabled, false);
+}
+
+osplay_result osplay_session_set_mouse_control_with_builtin(osplay_session* session, bool enabled,
+                                                            bool allows_builtin_display) {
     return guarded([&]() -> osplay_result {
         if (session == nullptr) {
             return OSPLAY_ERROR_INVALID_ARGUMENT;
         }
-        return to_status_result(session->session->set_mouse_control(enabled));
+        return to_status_result(
+            session->session->set_mouse_control(enabled, allows_builtin_display));
     });
+}
+
+osplay_result osplay_session_leave_builtin_mouse_target(osplay_session* session) {
+    return guarded([&]() -> osplay_result {
+        if (session == nullptr) {
+            return OSPLAY_ERROR_INVALID_ARGUMENT;
+        }
+        return to_status_result(session->session->leave_builtin_mouse_target());
+    });
+}
+
+bool osplay_session_uses_local_mouse_cursor(osplay_session* session) {
+    return session != nullptr && session->session->uses_local_mouse_cursor();
+}
+
+bool osplay_session_supports_builtin_mouse_target(osplay_session* session) {
+    return session != nullptr && session->session->supports_builtin_mouse_target();
+}
+
+bool osplay_session_allows_builtin_mouse_target(osplay_session* session) {
+    return session != nullptr && session->session->allows_builtin_mouse_target();
+}
+
+osplay_result osplay_session_set_mouse_target_visible_bottom(osplay_session* session,
+                                                             uint8_t stream_id, uint16_t y) {
+    return guarded([&]() -> osplay_result {
+        if (session == nullptr) {
+            return OSPLAY_ERROR_INVALID_ARGUMENT;
+        }
+        return to_status_result(session->session->set_mouse_target_visible_bottom(stream_id, y));
+    });
+}
+
+uint16_t osplay_session_mouse_target_visible_bottom(osplay_session* session, uint8_t stream_id) {
+    return session != nullptr ? session->session->mouse_target_visible_bottom(stream_id)
+                              : UINT16_MAX;
 }
 
 osplay_result osplay_session_push_mouse_event(osplay_session* session,
                                               const osplay_mouse_event* event) {
     return guarded([&]() -> osplay_result {
         if (session == nullptr || event == nullptr || event->kind < OSPLAY_MOUSE_MOVE ||
-            event->kind > OSPLAY_MOUSE_SCROLL) {
+            event->kind > OSPLAY_MOUSE_ENTER_BUILTIN) {
             return OSPLAY_ERROR_INVALID_ARGUMENT;
         }
         // The engine replaces this validation-only ID with the current granted request ID.

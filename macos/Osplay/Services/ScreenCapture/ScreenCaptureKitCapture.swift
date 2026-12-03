@@ -36,6 +36,17 @@ final class ScreenCaptureKitCapture: NSObject, ScreenCapturing, @unchecked Senda
         self.stream = stream
     }
 
+    func setCursorVisible(_ visible: Bool) async {
+        guard let stream else { return }
+        let updated = Self.streamConfiguration(configuration)
+        updated.showsCursor = visible && configuration.showsCursor
+        do {
+            try await stream.updateConfiguration(updated)
+        } catch {
+            Log.capture.error("Updating cursor capture: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
     func stop() async {
         guard let stream else { return }
         self.stream = nil

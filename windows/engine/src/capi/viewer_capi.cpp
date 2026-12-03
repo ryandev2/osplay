@@ -38,11 +38,11 @@ constexpr std::uint8_t kMaxViewerStreams = OSPLAY_MAX_STREAMS;
 class CapiViewerPort final : public osplay::engine::ViewerCorePort {
 public:
     void attach(osplay_session* session) {
-        const std::scoped_lock lock(mutex_);
+        const std::scoped_lock lock(mutex_, mouse_mutex_);
         session_ = session;
     }
     osplay_session* detach() {
-        const std::scoped_lock lock(mutex_);
+        const std::scoped_lock lock(mutex_, mouse_mutex_);
         return std::exchange(session_, nullptr);
     }
     void close() {
@@ -89,7 +89,8 @@ public:
     }
 
     void send_mouse(const osplay_mouse_event& event) {
-        const std::scoped_lock lock(mutex_);
+        // This path queues input without waiting for the engine or its presentation callbacks.
+        const std::scoped_lock lock(mouse_mutex_);
         if (session_ != nullptr) {
             static_cast<void>(osplay_session_push_mouse_event(session_, &event));
         }
@@ -116,12 +117,17 @@ private:
     }
 
     std::mutex mutex_;
+    std::mutex mouse_mutex_;
     osplay_session* session_ = nullptr;
 };
 
-/// What this viewer announces beyond decoding: sound, when the user lets it play.
+/// What this viewer announces beyond decoding.
 std::uint8_t capability_flags(const osplay_engine_viewer_config& config) {
-    return config.plays_sound != 0 ? static_cast<std::uint8_t>(OSPLAY_CAPABILITY_PLAYS_AUDIO) : 0;
+    unsigned flags = OSPLAY_CAPABILITY_LOCAL_MOUSE_CURSOR | OSPLAY_CAPABILITY_BUILTIN_MOUSE_TARGET;
+    if (config.plays_sound != 0) {
+        flags |= OSPLAY_CAPABILITY_PLAYS_AUDIO;
+    }
+    return static_cast<std::uint8_t>(flags);
 }
 
 std::vector<OfferedMonitor> offered_monitors() {
@@ -160,6 +166,7 @@ struct osplay_engine_viewer final : private osplay::engine::ViewerObserver,
     osplay::engine::WasapiAudioOutputs audio_outputs;
     osplay::engine::ViewerAudio audio;
     std::atomic<bool> muted{false};           ///< the live mute: read, then silence
+    std::atomic<bool> streaming{false};       ///< follows the core state, including pause/resume
     std::atomic<bool> mouse_requested{false}; ///< this PC explicitly opted into pointer forwarding
 
     /// Guards `active`: the UI thread reaches the orchestrator only while it exists.
@@ -194,7 +201,16 @@ struct osplay_engine_viewer final : private osplay::engine::ViewerObserver,
             mouse_requested.store(false);
         }
         const bool active_mouse = granted && mouse_requested.load();
-        presentation->set_mouse_control(active_mouse);
+        const bool local_cursor = active_mouse && osplay_session_uses_local_mouse_cursor(session);
+        const bool builtin = active_mouse && osplay_session_allows_builtin_mouse_target(session);
+        osplay::engine::PresentationThread::MouseBottoms bottom{};
+        if (builtin) {
+            for (std::size_t stream = 0; stream < bottom.size(); ++stream) {
+                bottom[stream] = osplay_session_mouse_target_visible_bottom(
+                    session, static_cast<std::uint8_t>(stream));
+            }
+        }
+        presentation->set_mouse_control(active_mouse, local_cursor, builtin, bottom);
         mouse_state(active_mouse ? 2 : 0);
     }
 
@@ -211,12 +227,27 @@ struct osplay_engine_viewer final : private osplay::engine::ViewerObserver,
         }
     }
 
+    void mouse_capture_lost() {
+        disable_local_mouse_control();
+        if (callbacks.on_mouse_capture_lost != nullptr) {
+            callbacks.on_mouse_capture_lost(callbacks.context);
+        }
+    }
+
     void cancel_mouse_control() {
         disable_local_mouse_control();
         static_cast<void>(port.request_mouse_control(false));
     }
 
     osplay_engine_result toggle_mouse_control() {
+        if (mouse_requested.load()) {
+            cancel_mouse_control();
+            return OSPLAY_ENGINE_OK;
+        }
+        if (!streaming.load()) {
+            mouse_state(0, OSPLAY_ENGINE_ERROR_MOUSE_STREAM_NOT_READY);
+            return OSPLAY_ENGINE_ERROR_MOUSE_STREAM_NOT_READY;
+        }
         bool expected = false;
         if (!mouse_requested.compare_exchange_strong(expected, true)) {
             cancel_mouse_control();
@@ -228,9 +259,13 @@ struct osplay_engine_viewer final : private osplay::engine::ViewerObserver,
             return OSPLAY_ENGINE_OK;
         }
         mouse_requested.store(false);
-        const auto result = requested == OSPLAY_ERROR_UNSUPPORTED_VERSION
-                                ? OSPLAY_ENGINE_ERROR_PEER_TOO_OLD
-                                : OSPLAY_ENGINE_ERROR_SESSION_FAILED;
+        auto result = OSPLAY_ENGINE_ERROR_SESSION_FAILED;
+        if (requested == OSPLAY_ERROR_UNSUPPORTED_VERSION) {
+            result = OSPLAY_ENGINE_ERROR_PEER_TOO_OLD;
+        } else if (requested == OSPLAY_ERROR_INVALID_STATE ||
+                   requested == OSPLAY_ERROR_CONNECTION_CLOSED) {
+            result = OSPLAY_ENGINE_ERROR_MOUSE_STREAM_NOT_READY;
+        }
         mouse_state(0, result);
         return result;
     }
@@ -270,6 +305,7 @@ osplay_session_callbacks core_callbacks(osplay_engine_viewer* viewer) {
     callbacks.context = viewer;
     callbacks.on_state = [](void* context, osplay_session_state state, osplay_result reason) {
         auto* self = viewer_of(context);
+        self->streaming.store(state == OSPLAY_SESSION_STREAMING);
         if (state == OSPLAY_SESSION_CLOSED) {
             self->mouse_control_changed(false);
             self->orchestrator->on_session_closed();
@@ -335,6 +371,9 @@ osplay_session_callbacks core_callbacks(osplay_engine_viewer* viewer) {
     };
     callbacks.on_mouse_control_changed = [](void* context, bool enabled) {
         viewer_of(context)->mouse_control_changed(enabled);
+    };
+    callbacks.on_mouse_builtin_exit = [](void* context) {
+        viewer_of(context)->presentation->leave_builtin_from_mac();
     };
     callbacks.on_role_swap_request = [](void* context, const uint8_t* key) {
         auto* self = viewer_of(context);
@@ -471,6 +510,7 @@ osplay_engine_result osplay_engine_viewer_start(const osplay_engine_viewer_confi
                         });
                     },
                 .on_mouse_hotkey = [self] { self->mouse_shortcut(); },
+                .on_mouse_capture_lost = [self] { self->mouse_capture_lost(); },
                 .on_mouse =
                     [self](const osplay_mouse_event& event) { self->port.send_mouse(event); },
             },

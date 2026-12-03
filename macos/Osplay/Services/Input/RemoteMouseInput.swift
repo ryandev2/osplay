@@ -6,9 +6,27 @@ struct MouseInputTarget: Sendable {
     let displayID: CGDirectDisplayID
     let visibleHeight: Int
     let fullHeight: Int
+    var builtInLocation: CGPoint? = nil
+
+    static func builtInDisplay() -> Self? {
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return nil }
+        var active = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &active, &count) == .success,
+            let id = active.prefix(Int(count)).first(where: { CGDisplayIsBuiltin($0) != 0 }),
+            CGDisplayIsInMirrorSet(id) == 0
+        else { return nil }
+        let height = Int(CGDisplayBounds(id).height)
+        guard height > 0 else { return nil }
+        return Self(displayID: id, visibleHeight: height, fullHeight: height)
+    }
 
     func location(x: UInt16, y: UInt16, in bounds: CGRect) -> CGPoint? {
         guard !bounds.isEmpty, visibleHeight > 0, fullHeight >= visibleHeight else { return nil }
+        if let position = builtInLocation {
+            // The panel may have been resized or rearranged between receiving and applying the event.
+            return bounds.contains(position) ? position : nil
+        }
         let range = CGFloat(UInt16.max)
         let frameY = CGFloat(y) / range * CGFloat(fullHeight - 1)
         guard frameY < CGFloat(visibleHeight) else { return nil }
@@ -39,6 +57,7 @@ final class RemoteMouseInput {
         guard hasPermission else { return }
         let point =
             CGDisplayIsActive(target.displayID) != 0
+                && (target.builtInLocation == nil || CGDisplayIsBuiltin(target.displayID) != 0)
             ? target.location(x: input.x, y: input.y, in: CGDisplayBounds(target.displayID)) : nil
         if input.kind == .buttonUp {
             release(input.button, at: point ?? lastPoint)
@@ -47,7 +66,7 @@ final class RemoteMouseInput {
         }
         guard let point else { return }
         switch input.kind {
-        case .move:
+        case .move, .enterBuiltIn:
             move(to: point)
         case .buttonDown:
             press(input.button, at: point)

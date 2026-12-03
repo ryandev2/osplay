@@ -82,6 +82,8 @@ void AudioPlayout::reset_buffer() {
     fifo_frames_ = 0;
     position_ = 0.0;
     rate_ = 1.0;
+    last_output_.fill(0.0F);
+    fade_remaining_ = 0;
 }
 
 std::optional<protocol::AudioConfig> AudioPlayout::config() const {
@@ -307,24 +309,39 @@ std::uint64_t AudioPlayout::read(std::span<float> out, std::uint8_t channels, Ti
     update_rate(now);
     std::optional<std::int64_t> first_capture;
     for (std::size_t i = 0; i < frames; ++i) {
+        const bool was_playing = playing_;
         // Interpolation reads the frames on both sides of the position: two ahead must exist.
         while (static_cast<std::size_t>(position_) + 2 >= fifo_frames_ && decode_next(now)) {
         }
+        if (was_playing != playing_) {
+            fade_from_ = last_output_;
+            fade_remaining_ = kFadeFrames;
+        }
         const auto index = static_cast<std::size_t>(position_);
-        if (index + 2 >= fifo_frames_) {
+        const bool has_sample = index + 2 < fifo_frames_;
+        if (!has_sample && fade_remaining_ == 0) {
             break; // refilling: the rest stays silent
         }
-        if (!first_capture) {
+        if (has_sample && !first_capture) {
             first_capture = fifo_capture_us_ + static_cast<std::int64_t>(audio_duration_us(index));
         }
+        const float fade = fade_remaining_ == 0 ? 0.0F
+                                                : static_cast<float>(--fade_remaining_) /
+                                                      static_cast<float>(kFadeFrames);
         const auto t = static_cast<float>(position_ - static_cast<double>(index));
         const std::size_t before = index == 0 ? 0 : index - 1;
         for (std::size_t channel = 0; channel < channels_; ++channel) {
-            out[(i * channels_) + channel] =
-                interpolate(sample(before, channel), sample(index, channel),
-                            sample(index + 1, channel), sample(index + 2, channel), t);
+            const float audio =
+                has_sample ? interpolate(sample(before, channel), sample(index, channel),
+                                         sample(index + 1, channel), sample(index + 2, channel), t)
+                           : 0.0F;
+            last_output_[channel] =
+                fade > 0.0F ? std::lerp(audio, fade_from_[channel], fade) : audio;
+            out[(i * channels_) + channel] = last_output_[channel];
         }
-        position_ += rate_;
+        if (has_sample) {
+            position_ += rate_;
+        }
     }
     compact();
     if (!first_capture) {

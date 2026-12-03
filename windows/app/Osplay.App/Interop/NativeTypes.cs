@@ -33,6 +33,7 @@ internal enum EngineResult
     DiscoveryUnavailable = 23,
     PeerTooOld = 24,
     SoundUnavailable = 25,
+    MouseStreamNotReady = 26,
 }
 
 /// <summary>The Windows viewer's mouse-control state.</summary>
@@ -252,6 +253,7 @@ internal unsafe struct NativeViewerCallbacks
     public delegate* unmanaged[Cdecl]<nint, byte, void> OnSound;
     public delegate* unmanaged[Cdecl]<nint, ViewerMouseState, EngineResult, void> OnMouseControl;
     public delegate* unmanaged[Cdecl]<nint, void> OnMouseShortcut;
+    public delegate* unmanaged[Cdecl]<nint, void> OnMouseCaptureLost;
 }
 
 /// <summary>osplay_stream_stats.</summary>

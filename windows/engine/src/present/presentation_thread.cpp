@@ -1,8 +1,11 @@
 #include "present/presentation_thread.hpp"
 
 #include <algorithm>
+#include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <limits>
 #include <utility>
 
 namespace osplay::engine {
@@ -12,11 +15,21 @@ constexpr const wchar_t* kControlClass = L"OsplayViewerControl";
 constexpr const wchar_t* kViewerClass = L"OsplayViewerWindow";
 constexpr UINT kTaskMessage = WM_APP + 1;
 constexpr UINT kMouseControlMessage = WM_APP + 2;
+constexpr UINT kBuiltinExitMessage = WM_APP + 3;
 constexpr int kHotkeyId = 1;
 constexpr int kMouseHotkeyId = 2;
 constexpr UINT_PTR kMouseMoveTimer = 1;
 constexpr auto kMouseMoveInterval = std::chrono::milliseconds(8);
 constexpr std::uint8_t kMouseButtonCount = 5;
+constexpr std::uint16_t kFullViewerHeight = std::numeric_limits<std::uint16_t>::max();
+constexpr USHORT kDesktopUsagePage = 1;
+constexpr USHORT kMouseUsage = 2;
+
+std::uint16_t mouse_delta(LONG delta) {
+    constexpr auto limit = static_cast<LONG>(OSPLAY_MAX_RELATIVE_MOUSE_DELTA);
+    return std::bit_cast<std::uint16_t>(
+        static_cast<std::int16_t>(std::clamp(delta, -limit, limit)));
+}
 
 std::uint16_t normalized_coordinate(LONG value, LONG extent) {
     if (extent <= 1) {
@@ -79,10 +92,11 @@ HWND PresentationThread::create_window(const MonitorRect& rect, bool visible,
     invoke([&] {
         // No redirection surface: the flip-model swap chain is the only content, which lets DWM
         // hand the monitor to it directly (independent flip).
-        window = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP, kViewerClass, L"Osplay",
-            WS_POPUP | (visible ? WS_VISIBLE : 0U), rect.left, rect.top, rect.right - rect.left,
-            rect.bottom - rect.top, nullptr, nullptr, GetModuleHandleW(nullptr), this);
+        window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP,
+                                 kViewerClass, L"Osplay Ryan Fork",
+                                 WS_POPUP | (visible ? WS_VISIBLE : 0U), rect.left, rect.top,
+                                 rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr,
+                                 GetModuleHandleW(nullptr), this);
         if (window != nullptr) {
             viewer_windows_.emplace(window, stream_id);
         }
@@ -92,7 +106,9 @@ HWND PresentationThread::create_window(const MonitorRect& rect, bool visible,
 
 void PresentationThread::destroy_window(HWND window) {
     invoke([&] {
-        if (GetCapture() == window) {
+        if (builtin_window_ == window) {
+            builtin_capture_lost();
+        } else if (GetCapture() == window) {
             release_mouse();
         }
         viewer_windows_.erase(window);
@@ -111,10 +127,22 @@ void PresentationThread::set_display_required(bool required) {
     });
 }
 
-void PresentationThread::set_mouse_control(bool enabled) {
+void PresentationThread::set_mouse_control(bool enabled, bool local_cursor, bool builtin_target,
+                                           const MouseBottoms& bottom) {
+    for (std::size_t stream = 0; stream < bottom.size(); ++stream) {
+        visible_bottom_[stream].store(bottom[stream] == 0 ? kFullViewerHeight : bottom[stream]);
+    }
+    local_cursor_.store(local_cursor);
+    builtin_target_.store(builtin_target);
     mouse_enabled_.store(enabled);
     if (control_window_ != nullptr) {
         PostMessageW(control_window_, kMouseControlMessage, 0, 0);
+    }
+}
+
+void PresentationThread::leave_builtin_from_mac() {
+    if (control_window_ != nullptr) {
+        PostMessageW(control_window_, kBuiltinExitMessage, 0, 0);
     }
 }
 
@@ -140,6 +168,195 @@ std::optional<osplay_mouse_event> PresentationThread::pointer_event() const {
                               .wheel_y = 0};
 }
 
+HWND PresentationThread::window_for_stream(std::uint8_t stream_id) const {
+    for (const auto& [window, stream] : viewer_windows_) {
+        if (stream == stream_id) {
+            return window;
+        }
+    }
+    return nullptr;
+}
+
+std::array<HWND, OSPLAY_MAX_STREAMS> PresentationThread::windows_left_to_right() const {
+    struct LocatedWindow {
+        HWND window = nullptr;
+        LONG left = 0;
+        LONG top = 0;
+    };
+    std::array<LocatedWindow, OSPLAY_MAX_STREAMS> located{};
+    std::size_t count = 0;
+    for (const auto& [window, stream] : viewer_windows_) {
+        static_cast<void>(stream);
+        RECT frame{};
+        if (count < located.size() && IsWindowVisible(window) && GetWindowRect(window, &frame)) {
+            located[count++] = {.window = window, .left = frame.left, .top = frame.top};
+        }
+    }
+    std::sort(located.begin(), located.begin() + static_cast<std::ptrdiff_t>(count),
+              [](const auto& a, const auto& b) {
+                  return a.left == b.left ? a.top < b.top : a.left < b.left;
+              });
+    std::array<HWND, OSPLAY_MAX_STREAMS> result{};
+    for (std::size_t index = 0; index < count; ++index) {
+        result[index] = located[index].window;
+    }
+    return result;
+}
+
+bool PresentationThread::enter_builtin(const osplay_mouse_event& position) {
+    const HWND source = window_for_stream(position.stream_id);
+    RECT frame{};
+    if (source == nullptr || !GetWindowRect(source, &frame)) {
+        return false;
+    }
+    const auto windows = windows_left_to_right();
+    const auto end = std::find(windows.begin(), windows.end(), nullptr);
+    const auto found = std::find(windows.begin(), end, source);
+    if (found == end) {
+        return false;
+    }
+    RECT current_clip{};
+    const LONG left = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    const LONG top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    const RECT desktop{left, top, left + GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                       top + GetSystemMetrics(SM_CYVIRTUALSCREEN)};
+    if (!GetClipCursor(&current_clip) || !EqualRect(&current_clip, &desktop)) {
+        return false; // never take over another application's cursor confinement
+    }
+    if (GetForegroundWindow() != source) {
+        SetForegroundWindow(source);
+    }
+    if (GetForegroundWindow() != source) {
+        return false; // foreground raw input is restricted to this viewer
+    }
+    const RAWINPUTDEVICE mouse{kDesktopUsagePage, kMouseUsage, 0, source};
+    if (!RegisterRawInputDevices(&mouse, 1, static_cast<UINT>(sizeof(mouse)))) {
+        return false;
+    }
+    builtin_window_ = source;
+    if (ClipCursor(&frame) == FALSE) {
+        release_mouse();
+        return false;
+    }
+    builtin_clip_ = frame;
+    SetCapture(source);
+    if (GetCapture() != source) {
+        release_mouse();
+        return false;
+    }
+    flush_motion();
+    const auto index = static_cast<std::uint32_t>(found - windows.begin());
+    const auto count = static_cast<std::uint32_t>(end - windows.begin());
+    auto entry = position;
+    entry.stream_id = OSPLAY_BUILTIN_MOUSE_TARGET;
+    entry.kind = OSPLAY_MOUSE_ENTER_BUILTIN;
+    entry.x = static_cast<std::uint16_t>((index * kFullViewerHeight + position.x) / count);
+    entry.y = 0;
+    emit_mouse(entry);
+    pointer_ = osplay_mouse_event{.stream_id = OSPLAY_BUILTIN_MOUSE_TARGET,
+                                  .kind = OSPLAY_MOUSE_MOVE,
+                                  .x = 0,
+                                  .y = 0,
+                                  .button = 0,
+                                  .wheel_x = 0,
+                                  .wheel_y = 0};
+    update_cursor();
+    return true;
+}
+
+void PresentationThread::leave_builtin(bool return_to_middle) {
+    if (std::exchange(builtin_window_, nullptr) == nullptr) {
+        return;
+    }
+    pending_move_.reset();
+    KillTimer(control_window_, kMouseMoveTimer);
+    const RAWINPUTDEVICE mouse{kDesktopUsagePage, kMouseUsage, RIDEV_REMOVE, nullptr};
+    RegisterRawInputDevices(&mouse, 1, static_cast<UINT>(sizeof(mouse)));
+    if (const auto clip = std::exchange(builtin_clip_, std::nullopt)) {
+        RECT current{};
+        if (GetClipCursor(&current) && EqualRect(&current, &*clip)) {
+            ClipCursor(nullptr);
+        }
+    }
+    pressed_ = 0; // the Mac releases held buttons when it returns from the built-in panel
+    if (viewer_windows_.contains(GetCapture())) {
+        ReleaseCapture();
+    }
+    if (return_to_middle) {
+        const auto windows = windows_left_to_right();
+        const auto count = std::find(windows.begin(), windows.end(), nullptr) - windows.begin();
+        if (count > 0) {
+            const HWND middle = windows[static_cast<std::size_t>(count / 2)];
+            RECT frame{};
+            const auto stream = viewer_windows_.find(middle);
+            if (stream != viewer_windows_.end() && stream->second < visible_bottom_.size() &&
+                GetWindowRect(middle, &frame)) {
+                const LONG height = frame.bottom - frame.top;
+                const auto bottom = visible_bottom_[stream->second].load();
+                const auto y = static_cast<LONG>(static_cast<std::int64_t>(height - 1) * bottom /
+                                                 kFullViewerHeight);
+                SetCursorPos(frame.left + (frame.right - frame.left) / 2,
+                             frame.top + std::max(0L, y - 3));
+                pointer_ = pointer_event();
+            }
+        }
+    }
+    update_cursor();
+}
+
+void PresentationThread::builtin_capture_lost() {
+    release_mouse();
+    mouse_enabled_.store(false);
+    update_cursor();
+    if (callbacks_.on_mouse_capture_lost) {
+        callbacks_.on_mouse_capture_lost();
+    }
+}
+
+void PresentationThread::raw_mouse_motion(HRAWINPUT handle) {
+    if (!mouse_enabled_.load() || builtin_window_ == nullptr ||
+        GetForegroundWindow() != builtin_window_) {
+        return;
+    }
+    RAWINPUT input{};
+    UINT size = static_cast<UINT>(sizeof(input));
+    if (GetRawInputData(handle, RID_INPUT, &input, &size,
+                        static_cast<UINT>(sizeof(RAWINPUTHEADER))) ==
+            std::numeric_limits<UINT>::max() ||
+        input.header.dwType != RIM_TYPEMOUSE ||
+        (input.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) != 0) {
+        return;
+    }
+    const LONG x = input.data.mouse.lLastX;
+    const LONG y = input.data.mouse.lLastY;
+    if (x != 0 || y != 0) {
+        queue_motion({.stream_id = OSPLAY_BUILTIN_MOUSE_TARGET,
+                      .kind = OSPLAY_MOUSE_MOVE,
+                      .x = mouse_delta(x),
+                      .y = mouse_delta(y),
+                      .button = 0,
+                      .wheel_x = 0,
+                      .wheel_y = 0});
+    }
+}
+
+void PresentationThread::queue_motion(osplay_mouse_event event) {
+    if (pending_move_ && event.stream_id == OSPLAY_BUILTIN_MOUSE_TARGET &&
+        pending_move_->stream_id == OSPLAY_BUILTIN_MOUSE_TARGET) {
+        event.x = mouse_delta(static_cast<LONG>(std::bit_cast<std::int16_t>(pending_move_->x)) +
+                              std::bit_cast<std::int16_t>(event.x));
+        event.y = mouse_delta(static_cast<LONG>(std::bit_cast<std::int16_t>(pending_move_->y)) +
+                              std::bit_cast<std::int16_t>(event.y));
+    }
+    pending_move_ = event;
+    if (std::chrono::steady_clock::now() - last_move_ >= kMouseMoveInterval) {
+        flush_motion();
+    } else {
+        SetTimer(control_window_, kMouseMoveTimer, static_cast<UINT>(kMouseMoveInterval.count()),
+                 nullptr);
+    }
+}
+
 void PresentationThread::emit_mouse(const osplay_mouse_event& event) {
     if (callbacks_.on_mouse) {
         callbacks_.on_mouse(event);
@@ -149,7 +366,9 @@ void PresentationThread::emit_mouse(const osplay_mouse_event& event) {
 void PresentationThread::flush_motion() {
     KillTimer(control_window_, kMouseMoveTimer);
     const auto pending = std::exchange(pending_move_, std::nullopt);
-    if (pending && mouse_enabled_.load() && pointer_event()) {
+    if (pending && mouse_enabled_.load() &&
+        (pending->stream_id == OSPLAY_BUILTIN_MOUSE_TARGET ? builtin_window_ != nullptr
+                                                           : pointer_event().has_value())) {
         emit_mouse(*pending);
         last_move_ = std::chrono::steady_clock::now();
     }
@@ -170,20 +389,27 @@ void PresentationThread::release_mouse() {
         }
     }
     pointer_.reset();
+    leave_builtin(false);
     if (viewer_windows_.contains(GetCapture())) {
         ReleaseCapture();
     }
 }
 
 void PresentationThread::update_cursor() {
-    if (pointer_event()) {
-        SetCursor(mouse_enabled_.load() ? nullptr : LoadCursorW(nullptr, IDC_ARROW));
+    if (builtin_window_ != nullptr) {
+        SetCursor(nullptr);
+    } else if (pointer_event()) {
+        const bool show_local = !mouse_enabled_.load() || local_cursor_.load();
+        SetCursor(show_local ? LoadCursorW(nullptr, IDC_ARROW) : nullptr);
     }
 }
 
 bool PresentationThread::handle_mouse(HWND window, UINT message, WPARAM wparam) {
-    if (message == WM_CAPTURECHANGED || message == WM_CANCELMODE || message == WM_MOUSELEAVE) {
-        if (pressed_ != 0) {
+    if (message == WM_CAPTURECHANGED || message == WM_CANCELMODE || message == WM_KILLFOCUS ||
+        message == WM_MOUSELEAVE) {
+        if (builtin_window_ == window && message != WM_MOUSELEAVE) {
+            builtin_capture_lost();
+        } else if (pressed_ != 0 && builtin_window_ == nullptr) {
             release_mouse();
         }
         return false;
@@ -193,22 +419,26 @@ bool PresentationThread::handle_mouse(HWND window, UINT message, WPARAM wparam) 
     if (!mouse_enabled_.load() || (!button && !is_wheel && message != WM_MOUSEMOVE)) {
         return false;
     }
-    auto event = pointer_event();
+    const bool builtin = builtin_window_ != nullptr;
+    if (builtin && message == WM_MOUSEMOVE) {
+        return true; // relative motion comes from foreground WM_INPUT
+    }
+    auto event = builtin ? pointer_ : pointer_event();
     if (!event) {
         release_mouse();
         return true;
     }
-    pointer_ = event;
     if (message == WM_MOUSEMOVE) {
-        pending_move_ = event;
-        if (std::chrono::steady_clock::now() - last_move_ >= kMouseMoveInterval) {
-            flush_motion();
-        } else {
-            SetTimer(control_window_, kMouseMoveTimer,
-                     static_cast<UINT>(kMouseMoveInterval.count()), nullptr);
+        const auto previous = std::exchange(pointer_, event);
+        if (builtin_target_.load() && event->stream_id < visible_bottom_.size() && previous &&
+            previous->stream_id == event->stream_id && previous->y < event->y &&
+            event->y >= visible_bottom_[event->stream_id].load() && enter_builtin(*event)) {
+            return true;
         }
+        queue_motion(*event);
         return true;
     }
+    pointer_ = event;
     flush_motion();
     if (is_wheel) {
         int& remainder = message == WM_MOUSEWHEEL ? wheel_y_ : wheel_x_;
@@ -236,7 +466,7 @@ bool PresentationThread::handle_mouse(HWND window, UINT message, WPARAM wparam) 
         event->kind = OSPLAY_MOUSE_BUTTON_UP;
     }
     emit_mouse(*event);
-    if (pressed_ == 0 && viewer_windows_.contains(GetCapture())) {
+    if (pressed_ == 0 && !builtin && viewer_windows_.contains(GetCapture())) {
         ReleaseCapture();
     }
     return true;
@@ -326,6 +556,11 @@ LRESULT CALLBACK PresentationThread::window_procedure(HWND window, UINT message,
             self->update_cursor();
         }
         return 0;
+    case kBuiltinExitMessage:
+        if (self != nullptr) {
+            self->leave_builtin(true);
+        }
+        return 0;
     case WM_TIMER:
         if (self != nullptr && wparam == kMouseMoveTimer) {
             self->flush_motion();
@@ -338,6 +573,7 @@ LRESULT CALLBACK PresentationThread::window_procedure(HWND window, UINT message,
         return 0;
     case WM_CLOSE:
         if (self != nullptr) {
+            self->leave_builtin(false);
             UnregisterHotKey(window, kMouseHotkeyId);
             UnregisterHotKey(window, kHotkeyId); // fails harmlessly if it was never registered
             DestroyWindow(window);
@@ -368,6 +604,13 @@ LRESULT CALLBACK PresentationThread::viewer_procedure(HWND window, UINT message,
     if (message == WM_SETCURSOR && self != nullptr) {
         self->update_cursor();
         return TRUE;
+    }
+    if (message == WM_INPUT && self != nullptr) {
+        if (self->builtin_window_ == window) {
+            self->raw_mouse_motion(
+                reinterpret_cast<HRAWINPUT>(lparam)); // NOLINT(performance-no-int-to-ptr)
+        }
+        return DefWindowProcW(window, message, wparam, lparam);
     }
     if (message == WM_ERASEBKGND) {
         return 1;

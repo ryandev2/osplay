@@ -353,6 +353,38 @@ TEST(SessionEngine, ALargeKeyframeLeavesNoFasterThanThePacingRate) {
     EXPECT_GE(sim.host.transport.datagrams_sent - before, 260U) << "all of it once its time is up";
 }
 
+TEST(SessionEngine, ARequestForMissingFragmentsPreservesThePacingOfUnsentFragments) {
+    Simulation sim;
+    sim.producing = false;
+    sim.connect();
+    sim.run_for(seconds(1));
+    ASSERT_EQ(sim.host.engine.state(), SessionState::Streaming);
+
+    // At 50 Mbit/s the frame takes 48 ms to send. Lose fragments after the viewer has seen the
+    // start, so its request will include both lost fragments and some that are still queued.
+    const std::vector<std::uint8_t> bytes(300'000, 0x42);
+    const auto before = sim.host.transport.datagrams_sent;
+    ASSERT_TRUE(sim.host.engine
+                    .push_access_unit({.stream_id = 0,
+                                       .keyframe = true,
+                                       .codec_config = true,
+                                       .capture_time_us = 0,
+                                       .data = bytes},
+                                      sim.network.now)
+                    .has_value());
+    sim.run_for(milliseconds(4));
+    sim.network.outage_start = sim.network.now;
+    sim.network.outage_end = sim.network.now + milliseconds(11);
+    sim.run_for(milliseconds(20));
+    EXPECT_LT(sim.host.transport.datagrams_sent - before, 220U)
+        << "a repair does not flush the unsent part of the frame";
+
+    sim.run_for(seconds(1));
+    ASSERT_TRUE(sim.host.observer.stats.has_value());
+    EXPECT_GT(sim.host.observer.stats->streams.at(0).retransmitted_fragments, 0U);
+    EXPECT_EQ(sim.viewer.observer.frame_indices.size(), 1U) << "the lost part still gets repaired";
+}
+
 TEST(SessionEngine, ALongPacingQueueDrainsInsteadOfGrowing) {
     Simulation sim;
     sim.producing = false;
@@ -1030,6 +1062,128 @@ TEST(SessionEngine, MouseCapabilityIsWithheldFromOlderPeers) {
     ASSERT_FALSE(request.has_value());
     EXPECT_EQ(request.error(), Error::UnsupportedVersion);
     EXPECT_TRUE(sim.host.observer.mouse_requests.empty());
+}
+
+TEST(SessionEngine, MouseHandoffCapabilitiesYieldToProtocol14) {
+    constexpr auto handoff =
+        protocol::kCapabilityLocalMouseCursor | protocol::kCapabilityBuiltinMouseTarget;
+    for (const bool old_host : {false, true}) {
+        SCOPED_TRACE(old_host);
+        auto host = host_config();
+        auto viewer = viewer_config();
+        host.capabilities.flags |= protocol::kCapabilityMouseControl | handoff;
+        viewer.capabilities.flags |= protocol::kCapabilityMouseControl | handoff;
+        (old_host ? host : viewer).protocol_minor = 4;
+        Simulation sim(host, viewer);
+        sim.connect();
+        sim.run_for(seconds(1));
+        ASSERT_EQ(sim.host.engine.state(), SessionState::Streaming);
+        EXPECT_EQ(sim.host.transport.mouse_flags, 0);
+        EXPECT_EQ(sim.viewer.transport.mouse_flags, 0);
+        EXPECT_EQ(sim.host.observer.viewer_capabilities.flags & handoff, 0);
+        ASSERT_TRUE(sim.viewer.engine.request_mouse_control(true, sim.network.now).has_value());
+        sim.run_for(milliseconds(50));
+        const auto grant = sim.host.engine.set_mouse_control(true, sim.network.now, true);
+        ASSERT_FALSE(grant.has_value());
+        EXPECT_EQ(grant.error(), Error::UnsupportedVersion);
+        ASSERT_TRUE(sim.host.engine.set_mouse_control(true, sim.network.now).has_value());
+        sim.run_for(milliseconds(50));
+        EXPECT_EQ(sim.viewer.observer.mouse_states, std::vector<bool>{true});
+        EXPECT_FALSE(sim.viewer.transport.mouse_builtin_allowed);
+        EXPECT_TRUE(
+            sim.viewer.engine.push_mouse_event({.stream_id = 0}, sim.network.now).has_value());
+    }
+}
+
+TEST(SessionEngine, LocalPointerCanBeNegotiatedOnItsOwn) {
+    auto host = host_config();
+    auto viewer = viewer_config();
+    host.capabilities.flags |= protocol::kCapabilityMouseControl |
+                               protocol::kCapabilityLocalMouseCursor |
+                               protocol::kCapabilityBuiltinMouseTarget;
+    viewer.capabilities.flags |=
+        protocol::kCapabilityMouseControl | protocol::kCapabilityLocalMouseCursor;
+    Simulation sim(host, viewer);
+    sim.connect();
+    sim.run_for(seconds(1));
+    ASSERT_EQ(sim.host.engine.state(), SessionState::Streaming);
+    EXPECT_EQ(sim.host.transport.mouse_flags, protocol::kCapabilityLocalMouseCursor);
+    EXPECT_EQ(sim.viewer.transport.mouse_flags, protocol::kCapabilityLocalMouseCursor);
+    ASSERT_TRUE(sim.viewer.engine.request_mouse_control(true, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    const auto grant = sim.host.engine.set_mouse_control(true, sim.network.now, true);
+    ASSERT_FALSE(grant.has_value());
+    EXPECT_EQ(grant.error(), Error::UnsupportedVersion);
+}
+
+TEST(SessionEngine, BuiltinMouseTargetRequiresScopeAndEnterThenDropsInFlightEventsOnExit) {
+    auto host = host_config();
+    auto viewer = viewer_config();
+    constexpr auto handoff =
+        protocol::kCapabilityLocalMouseCursor | protocol::kCapabilityBuiltinMouseTarget;
+    host.capabilities.flags |= protocol::kCapabilityMouseControl | handoff;
+    viewer.capabilities.flags |= protocol::kCapabilityMouseControl | handoff;
+    Simulation sim(host, viewer);
+    sim.connect();
+    sim.run_for(seconds(1));
+    ASSERT_EQ(sim.host.engine.state(), SessionState::Streaming);
+    EXPECT_EQ(sim.viewer.transport.mouse_flags, handoff);
+    EXPECT_TRUE(
+        sim.host.engine.set_mouse_target_visible_bottom(0, 56900, sim.network.now).has_value());
+    EXPECT_FALSE(
+        sim.host.engine.set_mouse_target_visible_bottom(3, 5, sim.network.now).has_value());
+    EXPECT_FALSE(
+        sim.viewer.engine.set_mouse_target_visible_bottom(0, 5, sim.network.now).has_value());
+
+    ASSERT_TRUE(sim.viewer.engine.request_mouse_control(true, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    EXPECT_EQ(sim.viewer.transport.mouse_visible_bottom.at(0), 56900);
+    ASSERT_TRUE(sim.host.engine.set_mouse_control(true, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    using protocol::MouseEventKind;
+    const protocol::MouseEvent enter{.stream_id = protocol::kBuiltinMouseTarget,
+                                     .kind = MouseEventKind::EnterBuiltin,
+                                     .x = 36000};
+    const protocol::MouseEvent delta{.stream_id = protocol::kBuiltinMouseTarget, .x = 16, .y = 6};
+    const protocol::MouseEvent move{.stream_id = 0, .x = 100, .y = 200};
+
+    EXPECT_FALSE(sim.viewer.engine.push_mouse_event(enter, sim.network.now).has_value());
+    EXPECT_FALSE(sim.host.engine.set_mouse_control(true, sim.network.now, true).has_value());
+    ASSERT_TRUE(sim.host.engine.set_mouse_control(false, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    ASSERT_TRUE(sim.viewer.engine.request_mouse_control(true, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    ASSERT_TRUE(sim.host.engine.set_mouse_control(true, sim.network.now, true).has_value());
+    sim.run_for(milliseconds(50));
+
+    EXPECT_TRUE(sim.viewer.transport.mouse_builtin_allowed);
+    EXPECT_FALSE(sim.viewer.engine.push_mouse_event(delta, sim.network.now).has_value());
+    ASSERT_TRUE(sim.viewer.engine.push_mouse_event(enter, sim.network.now).has_value());
+    EXPECT_FALSE(sim.viewer.engine.push_mouse_event(enter, sim.network.now).has_value());
+    EXPECT_FALSE(sim.viewer.engine.push_mouse_event(move, sim.network.now).has_value());
+    ASSERT_TRUE(sim.viewer.engine.push_mouse_event(delta, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    ASSERT_EQ(sim.host.observer.mouse_events.size(), 2U);
+    EXPECT_EQ(sim.host.observer.mouse_events.front().kind, MouseEventKind::EnterBuiltin);
+    EXPECT_EQ(sim.host.observer.mouse_events.back().x, delta.x);
+
+    ASSERT_TRUE(sim.viewer.engine.push_mouse_event(delta, sim.network.now).has_value());
+    ASSERT_TRUE(sim.host.engine.leave_builtin_mouse_target(sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    EXPECT_EQ(sim.host.observer.mouse_events.size(), 2U);
+    EXPECT_EQ(sim.viewer.observer.mouse_builtin_exits, 1U);
+    EXPECT_TRUE(sim.viewer.transport.mouse_builtin_allowed);
+    EXPECT_FALSE(sim.viewer.engine.push_mouse_event(delta, sim.network.now).has_value());
+    ASSERT_TRUE(sim.viewer.engine.push_mouse_event(move, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    EXPECT_EQ(sim.host.observer.mouse_events.size(), 3U);
+
+    ASSERT_TRUE(sim.viewer.engine.push_mouse_event(enter, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    ASSERT_TRUE(sim.host.engine.set_mouse_control(false, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    EXPECT_FALSE(sim.viewer.transport.mouse_builtin_allowed);
+    EXPECT_FALSE(sim.viewer.engine.push_mouse_event(delta, sim.network.now).has_value());
 }
 
 TEST(SessionEngine, MouseFloodRevokesTheGrantAndTriggersButtonCleanup) {

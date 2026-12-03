@@ -180,6 +180,31 @@ public final class CoreSession: Sendable {
         try check(handle.withPointer { osplay_session_set_mouse_control($0, enabled) })
     }
 
+    public func setMouseControl(_ enabled: Bool, allowsBuiltInDisplay: Bool) throws(CoreError) {
+        try check(
+            handle.withPointer {
+                osplay_session_set_mouse_control_with_builtin($0, enabled, allowsBuiltInDisplay)
+            })
+    }
+
+    public var usesLocalMouseCursor: Bool {
+        handle.withPointer { osplay_session_uses_local_mouse_cursor($0) } ?? false
+    }
+
+    public var supportsBuiltInMouseTarget: Bool {
+        handle.withPointer { osplay_session_supports_builtin_mouse_target($0) } ?? false
+    }
+
+    public func setMouseTargetVisibleBottom(streamID: UInt8, y: UInt16) throws(CoreError) {
+        try check(handle.withPointer { osplay_session_set_mouse_target_visible_bottom($0, streamID, y) })
+    }
+
+    public func leaveBuiltInMouseTarget() throws(CoreError) {
+        try check(handle.withPointer { osplay_session_leave_builtin_mouse_target($0) })
+    }
+
+    public static let builtInMouseTarget = UInt8(OSPLAY_BUILTIN_MOUSE_TARGET)
+
     /// Host: sends this Mac's sound from now on; `.invalidState` when the viewer plays none.
     public func startAudio(_ format: AudioFormat) throws(CoreError) {
         var raw = format.raw
@@ -278,7 +303,7 @@ private final class SessionHandle: @unchecked Sendable {
     init(_ pointer: OpaquePointer) { self.pointer = pointer }
 
     /// `nil` once the session is destroyed.
-    func withPointer(_ body: (OpaquePointer) -> osplay_result) -> osplay_result? {
+    func withPointer<Result>(_ body: (OpaquePointer) -> Result) -> Result? {
         lock.lock()
         defer { lock.unlock() }
         return pointer.map(body)

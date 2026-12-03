@@ -82,7 +82,8 @@ public:
     void push(const protocol::AudioPacket& packet);
     /// Audio device thread: fills `out` with interleaved PCM of `channels` channels (whole sample
     /// frames). Silence while nothing is configured, the channel count differs, or the reserve is
-    /// refilling. Returns the host capture time of the first sample, 0 when it is silence.
+    /// refilling after a short fade. Returns the host capture time of the first decoded sample,
+    /// 0 when no decoded samples played.
     std::uint64_t read(std::span<float> out, std::uint8_t channels, TimePoint now);
 
     [[nodiscard]] AudioPlayoutStats stats() const;
@@ -93,6 +94,8 @@ private:
     static constexpr std::size_t kSlots = 64;
     /// The longest Opus packet decodes to 120 ms.
     static constexpr std::size_t kMaxDecodedFrames = 5'760;
+    /// Smooth the transition into and out of a gap over 1 ms, without buffering PCM.
+    static constexpr std::size_t kFadeFrames = protocol::kAudioSampleRate / 1'000;
     static constexpr double kNoDepth = std::numeric_limits<double>::infinity();
 
     struct Slot {
@@ -142,6 +145,9 @@ private:
     std::int64_t fifo_capture_us_ = 0;
     double position_ = 0.0;
     double rate_ = 1.0;
+    std::array<float, 2> last_output_{};
+    std::array<float, 2> fade_from_{};
+    std::size_t fade_remaining_ = 0;
 
     Microseconds target_{0};
     double smoothed_us_ = 0.0;

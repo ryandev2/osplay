@@ -2058,6 +2058,50 @@
         }
       }
     },
+    "menu.mouse.allowBuiltIn" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shared displays + MacBook"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gedeelde schermen + MacBook"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paylaşılan ekranlar + MacBook"
+          }
+        }
+      }
+    },
+    "menu.mouse.allowShared" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shared displays only"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alleen gedeelde schermen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yalnızca paylaşılan ekranlar"
+          }
+        }
+      }
+    },
     "menu.mouse.deny" : {
       "extractionState" : "manual",
       "localizations" : {

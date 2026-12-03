@@ -196,7 +196,7 @@
             case .sound(let on):
                 soundOn = on
             case .state, .peer, .pairingCode, .paired, .roleSwapRequested, .roleSwapAnswered, .viewerPlaysAudio,
-                .mouseControlRequested, .mouseControlChanged, .mouseInput:
+                .mouseControlRequested, .mouseControlChanged, .mouseBuiltInExited, .mouseInput:
                 break  // both test sessions trust each other and never swap
             }
         }

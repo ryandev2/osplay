@@ -13,10 +13,10 @@
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
   <data name="TrayToolTip" xml:space="preserve">
-    <value>Osplay</value>
+    <value>Osplay Ryan Fork</value>
   </data>
   <data name="TrayQuit" xml:space="preserve">
-    <value>Quit Osplay</value>
+    <value>Quit Osplay Ryan Fork</value>
   </data>
   <data name="ConnectionStatusOff" xml:space="preserve">
     <value>Not sharing or viewing</value>
@@ -49,7 +49,7 @@
     <value>Remove</value>
   </data>
   <data name="PairingTitle" xml:space="preserve">
-    <value>Pair with Osplay</value>
+    <value>Pair with Osplay Ryan Fork</value>
   </data>
   <data name="PairingMessage" xml:space="preserve">
     <value>{0} wants to connect. Check that it shows the same code:</value>
@@ -115,13 +115,13 @@
     <value>USB debugging is on on the Android device, so Osplay cannot use the cable. Turn it off in Developer options and plug the cable in again, or connect over Wi-Fi.</value>
   </data>
   <data name="AppName" xml:space="preserve">
-    <value>Osplay</value>
+    <value>Osplay Ryan Fork</value>
   </data>
   <data name="PanelSettings" xml:space="preserve">
     <value>Settings</value>
   </data>
   <data name="TrayOpen" xml:space="preserve">
-    <value>Open Osplay</value>
+    <value>Open Osplay Ryan Fork</value>
   </data>
   <data name="RoleSharingTitle" xml:space="preserve">
     <value>Extend this PC</value>
@@ -192,6 +192,9 @@
   <data name="ViewerMouseUnavailable" xml:space="preserve">
     <value>This Mac’s Osplay does not support Windows mouse control. Update the Mac app and reconnect.</value>
   </data>
+  <data name="ViewerMouseNotReady" xml:space="preserve">
+    <value>Show the Osplay displays and wait for the stream to start, then try the mouse again.</value>
+  </data>
   <data name="ViewerMouseShortcut" xml:space="preserve">
     <value>Toggle mouse control with Ctrl+Alt+Shift+M</value>
   </data>
@@ -253,7 +256,7 @@
     <value>Version {0}</value>
   </data>
   <data name="SettingsTitle" xml:space="preserve">
-    <value>Osplay Settings</value>
+    <value>Osplay Ryan Fork Settings</value>
   </data>
   <data name="SettingsGeneral" xml:space="preserve">
     <value>General</value>
@@ -265,7 +268,7 @@
     <value>Advanced</value>
   </data>
   <data name="SettingsStartWithWindows" xml:space="preserve">
-    <value>Start Osplay with Windows</value>
+    <value>Start Osplay Ryan Fork with Windows</value>
   </data>
   <data name="SettingsStartupFailed" xml:space="preserve">
     <value>Windows did not allow changing this.</value>

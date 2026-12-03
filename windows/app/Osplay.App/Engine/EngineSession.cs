@@ -374,6 +374,7 @@ internal sealed unsafe class EngineViewer : EngineSession
     public event Action<ViewerMouseState, EngineResult>? MouseControlChanged;
 
     public event Action? MouseShortcut;
+    public event Action? MouseCaptureLost;
 
     public static Task<(EngineResult Result, EngineViewer? Viewer)> StartAsync(
         Dispatcher dispatcher, ViewerOptions options)
@@ -418,6 +419,7 @@ internal sealed unsafe class EngineViewer : EngineSession
                         OnSound = &OnSound,
                         OnMouseControl = &OnMouseControl,
                         OnMouseShortcut = &OnMouseShortcut,
+                        OnMouseCaptureLost = &OnMouseCaptureLost,
                     };
                     nint handle;
                     EngineResult result = NativeMethods.ViewerStart(&config, &callbacks, &handle);
@@ -551,6 +553,13 @@ internal sealed unsafe class EngineViewer : EngineSession
     {
         var self = (EngineViewer)From(context);
         self.Post(() => self.MouseShortcut?.Invoke());
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnMouseCaptureLost(nint context)
+    {
+        var self = (EngineViewer)From(context);
+        self.Post(() => self.MouseCaptureLost?.Invoke());
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

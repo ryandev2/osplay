@@ -29,8 +29,8 @@ typedef struct osplay_version {
 
 /* Wire protocol constants (docs/PROTOCOL.md). */
 #define OSPLAY_PROTOCOL_VERSION 1
-/* 1.2: tablet platforms; 1.3: audio; 1.4: opt-in mouse forwarding (PROTOCOL.md). */
-#define OSPLAY_PROTOCOL_MINOR 4
+/* 1.2: tablets; 1.3: audio; 1.4: mouse forwarding; 1.5: scoped mouse extensions. */
+#define OSPLAY_PROTOCOL_MINOR 5
 #define OSPLAY_MAX_CONTROL_MESSAGE_SIZE 4096
 #define OSPLAY_MAX_MEDIA_PLAINTEXT_SIZE 1184
 
@@ -281,6 +281,10 @@ typedef struct osplay_monitor {
  * announces it only to peers of protocol 1.3 or later. */
 #define OSPLAY_CAPABILITY_PLAYS_AUDIO 4u
 #define OSPLAY_CAPABILITY_MOUSE_CONTROL 8u
+#define OSPLAY_CAPABILITY_LOCAL_MOUSE_CURSOR 16u
+#define OSPLAY_CAPABILITY_BUILTIN_MOUSE_TARGET 32u
+#define OSPLAY_BUILTIN_MOUSE_TARGET 255u
+#define OSPLAY_MAX_RELATIVE_MOUSE_DELTA 4096
 
 typedef struct osplay_capabilities {
     uint32_t codecs; /* OSPLAY_CODEC_* bits */
@@ -416,6 +420,7 @@ typedef enum osplay_mouse_event_kind {
     OSPLAY_MOUSE_BUTTON_DOWN = 1,
     OSPLAY_MOUSE_BUTTON_UP = 2,
     OSPLAY_MOUSE_SCROLL = 3,
+    OSPLAY_MOUSE_ENTER_BUILTIN = 4,
     OSPLAY_MOUSE_EVENT_KIND_MAX_ENUM = 0x7FFFFFFF
 } osplay_mouse_event_kind;
 /* NOLINTEND(cppcoreguidelines-use-enum-class,performance-enum-size) */
@@ -423,8 +428,11 @@ typedef enum osplay_mouse_event_kind {
 typedef struct osplay_mouse_event {
     uint8_t stream_id;
     osplay_mouse_event_kind kind;
-    uint16_t x;     /* Full presented frame, from left (0) to right (65535). */
-    uint16_t y;     /* Full presented frame, from top (0) to bottom (65535). */
+    /* Stream target: 0–65535 across the presented frame. Enter built-in: x is the normalized
+     * starting position and y is zero. Built-in motion: signed 16-bit pixel delta bit patterns.
+     * Built-in button and scroll events have x and y zero. */
+    uint16_t x;
+    uint16_t y;
     uint8_t button; /* Left, right, middle, extra 1 or extra 2 (0 through 4). */
     int16_t wheel_x;
     int16_t wheel_y;
@@ -483,6 +491,8 @@ typedef struct osplay_session_callbacks {
     void (*on_mouse_control_changed)(void* context, bool enabled);
     /* Host: validated pointer input on a stream, while a grant is active. */
     void (*on_mouse_event)(void* context, const osplay_mouse_event* event);
+    /* Windows viewer: the Mac ended the relative handoff, with shared-display consent intact. */
+    void (*on_mouse_builtin_exit)(void* context);
 } osplay_session_callbacks;
 
 typedef struct osplay_session osplay_session;
@@ -675,6 +685,20 @@ osplay_result osplay_session_push_audio(osplay_session* session, const float* sa
 osplay_result osplay_session_request_mouse_control(osplay_session* session, bool enabled);
 /* Mac host: grant, reject or revoke mouse control. A grant requires a pending viewer request. */
 osplay_result osplay_session_set_mouse_control(osplay_session* session, bool enabled);
+/* Mac host: like set_mouse_control, with an explicit built-in-display scope for this grant. */
+osplay_result osplay_session_set_mouse_control_with_builtin(osplay_session* session, bool enabled,
+                                                            bool allows_builtin_display);
+/* Mac host: returns control to the shared displays without revoking the current grant. */
+osplay_result osplay_session_leave_builtin_mouse_target(osplay_session* session);
+/* Nonblocking queries. The built-in scope is only allowed after the Mac grants it. */
+bool osplay_session_uses_local_mouse_cursor(osplay_session* session);
+bool osplay_session_supports_builtin_mouse_target(osplay_session* session);
+bool osplay_session_allows_builtin_mouse_target(osplay_session* session);
+/// Publishes the last usable Y coordinate on an active viewer stream (1 ... 65535).
+osplay_result osplay_session_set_mouse_target_visible_bottom(osplay_session* session,
+                                                             uint8_t stream_id, uint16_t y);
+/// A nonblocking viewer query. Defaults to 65535 for an unreported stream.
+uint16_t osplay_session_mouse_target_visible_bottom(osplay_session* session, uint8_t stream_id);
 /* Windows viewer: queues a validated mouse event without blocking. The engine drops input
  * without a current grant. A stalled queue may drop moves or revoke the grant. */
 osplay_result osplay_session_push_mouse_event(osplay_session* session,
@@ -685,9 +709,10 @@ osplay_result osplay_session_stop_audio(osplay_session* session);
  * Viewer: fills `out` with `frames` sample frames of `channels` channels of the host's sound. Call
  * it from the audio device's own thread, whenever the device wants samples: it never waits for the
  * network, and the jitter buffer behind it follows the device's clock. It writes silence while no
- * sound is configured, while the reserve refills after a stall, and when `channels` differs from
- * the config. Stores the host capture time of the first sample in `out_capture_time_us` (may be
- * NULL), 0 for silence. Stop the device before osplay_session_destroy.
+ * sound is configured, while the reserve refills after a stall (after a short fade), and when
+ * `channels` differs from the config. Stores the host capture time of the first decoded sample in
+ * `out_capture_time_us` (may be NULL), or 0 if no decoded samples played. Stop the device before
+ * osplay_session_destroy.
  */
 osplay_result osplay_session_read_audio(osplay_session* session, float* out, size_t frames,
                                         uint8_t channels, uint64_t* out_capture_time_us);

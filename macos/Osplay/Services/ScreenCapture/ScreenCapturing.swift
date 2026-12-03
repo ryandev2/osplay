@@ -48,6 +48,7 @@ typealias CaptureOutput = @Sendable (CaptureEvent) -> Void
 /// Captures one display.
 protocol ScreenCapturing: AnyObject, Sendable {
     func start() async throws(ScreenCaptureError)
+    func setCursorVisible(_ visible: Bool) async
     /// Stops without a `.stopped` event.
     func stop() async
 }

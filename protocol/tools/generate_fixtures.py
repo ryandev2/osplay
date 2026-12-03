@@ -268,8 +268,8 @@ def fixtures() -> list[tuple[str, str, str, int, str, bytes]]:
          control(0x14, u8(1))),
         ("control/capabilities_plays_audio.bin", "control", v, 0x04, "Capabilities of a viewer that plays audio",
          capabilities(1, 1, 0b100, 3840, 2160, 60)),
-        ("malformed/capabilities_unknown_flag.bin", "control", e, VALUE_OUT_OF_RANGE, "flag bit 4",
-         capabilities(1, 1, 0b10000, 3840, 2160, 60)),
+        ("malformed/capabilities_unknown_flag.bin", "control", e, VALUE_OUT_OF_RANGE, "flag bit 6",
+         capabilities(1, 1, 0b1000000, 3840, 2160, 60)),
         ("control/audio_config.bin", "control", v, 0x15, "AudioConfig: Opus stereo, 10 ms, 128 kbps",
          audio_config()),
         ("control/audio_stop.bin", "control", v, 0x16, "AudioStop", control(0x16)),
@@ -289,6 +289,17 @@ def fixtures() -> list[tuple[str, str, str, int, str, bytes]]:
          control(0x18, u32(9) + u8(1))),
         ("control/mouse_event.bin", "control", v, 0x19, "MouseEvent: two scroll axes with signed notches",
          control(0x19, struct.pack("<IBBHHBhh", 9, 2, 3, 65535, 32768, 0, -2, 3))),
+
+        ("control/mouse_control_state_builtin.bin", "control", v, 0x18, "Grant request 9 including the built-in display",
+         control(0x18, u32(9) + u8(3))),
+        ("control/mouse_event_enter_builtin.bin", "control", v, 0x19, "Enter built-in display at normalized x 32768",
+         control(0x19, struct.pack("<IBBHHBhh", 9, 255, 4, 32768, 0, 0, 0, 0))),
+        ("control/mouse_event_relative.bin", "control", v, 0x19, "Built-in display motion by -16, +48",
+         control(0x19, struct.pack("<IBBhhBhh", 9, 255, 0, -16, 48, 0, 0, 0))),
+        ("control/mouse_builtin_exit.bin", "control", v, 0x1A, "Exit the built-in display for request 9",
+         control(0x1A, u32(9))),
+        ("control/mouse_target_visible_bottom.bin", "control", v, 0x1B, "Report cropped display bottom",
+         control(0x1B, u8(2) + u16(56900))),
 
         # Media: valid examples of every packet type.
         ("media/udp_hello.bin", "media", v, 0x01, "UdpHello", media(0x01, 0, TOKEN)),

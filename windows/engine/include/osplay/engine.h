@@ -52,6 +52,7 @@ typedef enum osplay_engine_result {
     OSPLAY_ENGINE_ERROR_DISCOVERY_UNAVAILABLE = 23, /* the system DNS-SD service refused */
     OSPLAY_ENGINE_ERROR_PEER_TOO_OLD = 24,      /* the other computer's Osplay lacks this feature */
     OSPLAY_ENGINE_ERROR_SOUND_UNAVAILABLE = 25, /* the PC's sound could not be recorded or sent */
+    OSPLAY_ENGINE_ERROR_MOUSE_STREAM_NOT_READY = 26, /* wait for an active viewer stream */
     OSPLAY_ENGINE_RESULT_MAX_ENUM = 0x7FFFFFFF
 } osplay_engine_result;
 /* NOLINTEND(cppcoreguidelines-use-enum-class,performance-enum-size) */
@@ -393,6 +394,8 @@ typedef struct osplay_engine_viewer_callbacks {
     /* The viewer shortcut was pressed; the shell toggles control outside the presentation thread.
      */
     void (*on_mouse_shortcut)(void* context);
+    /* Built-in mouse capture lost focus; the shell cancels consent outside the window thread. */
+    void (*on_mouse_capture_lost)(void* context);
 } osplay_engine_viewer_callbacks;
 
 typedef struct osplay_engine_stream_figures {

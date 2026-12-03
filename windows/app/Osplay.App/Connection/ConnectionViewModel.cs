@@ -98,6 +98,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsOff), nameof(IsSharing), nameof(IsViewing), nameof(CanUseWindowsMouse))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleMouseControlCommand))]
     private ConnectionMode _mode = ConnectionMode.Off;
 
     [ObservableProperty]
@@ -112,6 +113,8 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
 
     /// <summary>Viewer streams are on screen (the hotkey or the tray hides them).</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanUseWindowsMouse))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleMouseControlCommand))]
     private bool _isViewerVisible = true;
 
     [ObservableProperty]
@@ -143,9 +146,10 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     /// <summary>Frames flow in the viewer session.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanUseWindowsMouse))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleMouseControlCommand))]
     private bool _isStreaming;
 
-    public bool CanUseWindowsMouse => IsViewing && IsStreaming;
+    public bool CanUseWindowsMouse => IsViewing && IsStreaming && IsViewerVisible;
 
     /// <summary>Exactly one computer is connected and streaming: the roles can be swapped.</summary>
     [ObservableProperty]
@@ -377,7 +381,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanUseWindowsMouse))]
     private async Task ToggleMouseControlAsync()
     {
         if (CanUseWindowsMouse && _viewer is not null)
@@ -820,6 +824,13 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
                     _ = ToggleMouseControlAsync();
                 }
             };
+            viewer.MouseCaptureLost += () =>
+            {
+                if (ReferenceEquals(viewer, _viewer))
+                {
+                    _ = viewer.CancelMouseControlAsync();
+                }
+            };
             viewer.MouseControlChanged += (state, result) =>
             {
                 if (!ReferenceEquals(viewer, _viewer))
@@ -829,9 +840,12 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
                 MouseControl = state;
                 if (result != EngineResult.Ok)
                 {
-                    ErrorMessage = result == EngineResult.PeerTooOld
-                        ? Localization.Strings.ViewerMouseUnavailable
-                        : ErrorMessages.For(result);
+                    ErrorMessage = result switch
+                    {
+                        EngineResult.PeerTooOld => Localization.Strings.ViewerMouseUnavailable,
+                        EngineResult.MouseStreamNotReady => Localization.Strings.ViewerMouseNotReady,
+                        _ => ErrorMessages.For(result),
+                    };
                 }
             };
             await viewer.SetMutedAsync(IsSoundMuted).ConfigureAwait(true);
@@ -1148,8 +1162,10 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
             UpdateSharingStatus();
             return;
         }
+        IsStreaming = state == SessionState.Streaming;
         switch (state)
         {
+            case SessionState.Connecting:
             case SessionState.Handshaking:
             case SessionState.AwaitingPairing:
             case SessionState.Negotiating:
@@ -1158,7 +1174,6 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
                 break;
             case SessionState.Streaming:
                 Status = Format(Localization.Strings.ConnectionStatusConnected, PeerName(session));
-                IsStreaming = true;
                 CanSwapRoles = _pendingSwap is null;
                 RegisterStatsHotkey();
                 _ = RefreshPeersAsync();

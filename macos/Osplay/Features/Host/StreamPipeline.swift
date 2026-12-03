@@ -111,6 +111,10 @@ final class StreamPipeline: @unchecked Sendable {
         }
     }
 
+    func setCursorVisible(_ visible: Bool) async {
+        await capture?.setCursorVisible(visible)
+    }
+
     func stop() async {
         await capture?.stop()
         queue.sync {

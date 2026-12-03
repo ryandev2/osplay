@@ -28,13 +28,18 @@ final class FakeHostCore: HostCoreSession, @unchecked Sendable {
     func requestRoleSwap() throws(CoreError) { lock.withLock { swapRequests += 1 } }
     func answerRoleSwap(_ answer: RoleSwapAnswer) throws(CoreError) { lock.withLock { swapAnswers.append(answer) } }
 
-    init() {
+    init(usesLocalMouseCursor: Bool = false) {
+        self.usesLocalMouseCursor = usesLocalMouseCursor
         (events, continuation) = AsyncStream.makeStream(of: SessionEvent.self)
     }
 
     func emit(_ event: SessionEvent) { continuation.yield(event) }
 
-    func setMouseControl(_ enabled: Bool) throws(CoreError) {}
+    func setMouseControl(_ enabled: Bool, allowsBuiltInDisplay: Bool) throws(CoreError) {}
+    let usesLocalMouseCursor: Bool
+    var supportsBuiltInMouseTarget: Bool { false }
+    func setMouseTargetVisibleBottom(streamID: UInt8, y: UInt16) throws(CoreError) {}
+    func leaveBuiltInMouseTarget() throws(CoreError) {}
 
     func configureStreams(_ streams: [StreamConfiguration]) throws(CoreError) {
         if let configureError { throw configureError }
@@ -130,6 +135,10 @@ final class FakeCapture: ScreenCapturing, @unchecked Sendable {
     private let output: CaptureOutput
     private let lock = NSLock()
     private var running = false
+    private var cursorUpdates: [Bool] = []
+
+    var cursorVisibilityUpdates: [Bool] { lock.withLock { cursorUpdates } }
+    func setCursorVisible(_ visible: Bool) async { lock.withLock { cursorUpdates.append(visible) } }
 
     init(_ configuration: CaptureConfiguration, queue: DispatchQueue, output: @escaping CaptureOutput) {
         self.configuration = configuration

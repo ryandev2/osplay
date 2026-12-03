@@ -41,8 +41,17 @@ struct MenuView: View {
                     }
                     HStack {
                         Button("menu.mouse.deny") { connection.answerMouseControl(false) }
-                        Button("menu.mouse.allow") { connection.answerMouseControl(true) }
-                            .buttonStyle(.borderedProminent)
+                        if !connection.mouseRequestSupportsBuiltInDisplay {
+                            Button("menu.mouse.allow") { connection.answerMouseControl(true) }
+                                .buttonStyle(.borderedProminent)
+                        }
+                    }
+                    if connection.mouseRequestSupportsBuiltInDisplay {
+                        Button("menu.mouse.allowShared") { connection.answerMouseControl(true) }
+                        Button("menu.mouse.allowBuiltIn") {
+                            connection.answerMouseControl(true, allowsBuiltInDisplay: true)
+                        }
+                        .buttonStyle(.borderedProminent)
                     }
                 }
             } else if let controller = connection.mouseControlViewer {

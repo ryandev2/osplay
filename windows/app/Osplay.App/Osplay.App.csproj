@@ -6,6 +6,8 @@
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <UseWPF>true</UseWPF>
     <AssemblyName>Osplay</AssemblyName>
+    <AssemblyTitle>Osplay Ryan Fork</AssemblyTitle>
+    <Product>Osplay Ryan Fork</Product>
     <RootNamespace>Osplay.App</RootNamespace>
     <SatelliteResourceLanguages>en;tr</SatelliteResourceLanguages>
     <!-- Function pointers and fixed buffers for the engine's C API (Interop/). -->

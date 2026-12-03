@@ -124,8 +124,10 @@ final class ConnectionViewModel {
     private let cursorRouter = ThreeScreenCursorRouter()
     private let remoteMouse = RemoteMouseInput()
     private(set) var mouseControlRequest: ConnectedViewer?
+    private(set) var mouseRequestSupportsBuiltInDisplay = false
     private(set) var mouseControlViewer: ConnectedViewer?
     private(set) var mouseNeedsAccessibility = false
+    private var mouseUsesBuiltInDisplay = false
     private var mouseSessionActive = true
     private var mouseScreenLocked = false
     private var hostConnections: [HostConnection] = []
@@ -393,7 +395,7 @@ final class ConnectionViewModel {
         Task { [session = connection.session] in await session.stop() }
     }
 
-    func answerMouseControl(_ allowed: Bool) {
+    func answerMouseControl(_ allowed: Bool, allowsBuiltInDisplay: Bool = false) {
         guard let requested = mouseControlRequest,
             let connection = hostConnections.first(where: { $0.id == requested.id })
         else { return }
@@ -405,12 +407,15 @@ final class ConnectionViewModel {
             mouseNeedsAccessibility = true
             return
         }
+        let useBuiltInDisplay = allowsBuiltInDisplay && mouseRequestSupportsBuiltInDisplay
         mouseControlRequest = nil
+        mouseRequestSupportsBuiltInDisplay = false
         mouseNeedsAccessibility = false
         mouseControlViewer = requested
+        mouseUsesBuiltInDisplay = useBuiltInDisplay
         Task { [weak self, session = connection.session] in
             do throws(CoreError) {
-                try await session.setMouseControl(true)
+                try await session.setMouseControl(true, allowsBuiltInDisplay: useBuiltInDisplay)
             } catch {
                 self?.clearMouseControl(requested.id)
             }
@@ -425,7 +430,9 @@ final class ConnectionViewModel {
         mode == .sharing && mouseSessionActive && !mouseScreenLocked
     }
 
-    private func receiveMouseRequest(_ enabled: Bool, from connection: HostConnection) {
+    private func receiveMouseRequest(
+        _ enabled: Bool, supportsBuiltInDisplay: Bool, from connection: HostConnection
+    ) {
         guard let viewer = connection.viewer, viewer.platform == .windows,
             hostConnections.contains(where: { $0 === connection })
         else { return }
@@ -440,17 +447,20 @@ final class ConnectionViewModel {
         }
         mouseNeedsAccessibility = false
         mouseControlRequest = viewer
+        mouseRequestSupportsBuiltInDisplay = supportsBuiltInDisplay
         MenuWindow.open()
     }
 
     private func clearMouseControl(_ id: UUID) {
         if mouseControlRequest?.id == id {
             mouseControlRequest = nil
+            mouseRequestSupportsBuiltInDisplay = false
             mouseNeedsAccessibility = false
         }
         if mouseControlViewer?.id == id {
             remoteMouse.releaseAll()
             mouseControlViewer = nil
+            mouseUsesBuiltInDisplay = false
         }
     }
 
@@ -821,10 +831,12 @@ final class ConnectionViewModel {
             publishViewers()
         case .statistics:
             break
-        case .mouseControlRequested(let enabled):
-            receiveMouseRequest(enabled, from: connection)
+        case .mouseControlRequested(let enabled, let supportsBuiltInDisplay):
+            receiveMouseRequest(enabled, supportsBuiltInDisplay: supportsBuiltInDisplay, from: connection)
         case .mouseControlChanged(let enabled):
             if !enabled { clearMouseControl(connection.id) }
+        case .mouseBuiltInExited:
+            if mouseControlViewer?.id == connection.id { remoteMouse.releaseAll() }
         case .mouseInput(let mouse, let target):
             guard mouseControlViewer?.id == connection.id else { return }
             if canAcceptWindowsMouse, remoteMouse.hasPermission {
@@ -1106,6 +1118,9 @@ final class ConnectionViewModel {
     /// unless it was the last, which also starts the session again with what is offered now.
     private func screensChanged() {
         displays = LocalDisplays.all()
+        if mouseUsesBuiltInDisplay, MouseInputTarget.builtInDisplay() == nil {
+            stopWindowsMouse()
+        }
         guard let viewer, let host = viewedHost else { return }
         let current = Dictionary(displays.map { ($0.displayID, $0) }, uniquingKeysWith: { first, _ in first })
         let removed = host.displays.filter { current[$0.displayID] == nil }

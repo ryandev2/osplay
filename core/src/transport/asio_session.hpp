@@ -120,7 +120,15 @@ public:
     [[nodiscard]] Status<Error> start_audio(const protocol::AudioConfig& config);
     [[nodiscard]] Status<Error> stop_audio();
     [[nodiscard]] Status<Error> request_mouse_control(bool enabled);
-    [[nodiscard]] Status<Error> set_mouse_control(bool enabled);
+    [[nodiscard]] Status<Error> set_mouse_control(bool enabled,
+                                                  bool allows_builtin_display = false);
+    [[nodiscard]] Status<Error> leave_builtin_mouse_target();
+    [[nodiscard]] bool uses_local_mouse_cursor() const;
+    [[nodiscard]] bool supports_builtin_mouse_target() const;
+    [[nodiscard]] bool allows_builtin_mouse_target() const;
+    [[nodiscard]] Status<Error> set_mouse_target_visible_bottom(std::uint8_t stream_id,
+                                                                std::uint16_t y);
+    [[nodiscard]] std::uint16_t mouse_target_visible_bottom(std::uint8_t stream_id) const;
     /// Queues a validated event without blocking a window or input callback. Backpressure drops
     /// mouse moves and revokes control if even a button event could not be preserved.
     void push_mouse_event(const protocol::MouseEvent& event);

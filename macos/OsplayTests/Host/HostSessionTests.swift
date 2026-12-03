@@ -20,12 +20,16 @@ struct HostSessionTests {
         physicalHeightMillimeters: 296, scalePercent: 100, name: "Third")
 
     private struct Harness {
-        let core = FakeHostCore()
+        let core: FakeHostCore
         let lender = FakeDisplayLender()
         let captures = FakeCaptureFactory()
         let encoders = FakeEncoderFactory()
         let audio = FakeAudioCaptures()
         let budget = DisplayBudget()
+
+        init(usesLocalMouseCursor: Bool = false) {
+            core = FakeHostCore(usesLocalMouseCursor: usesLocalMouseCursor)
+        }
 
         func session(
             permissions: FakePermissions = FakePermissions(), streamSize: StreamSizePreset = .native,
@@ -70,6 +74,27 @@ struct HostSessionTests {
 
         await session.stop()
         #expect(await run.value == nil)
+    }
+
+    @Test("Negotiated Windows hardware cursor replaces the captured cursor only during a grant")
+    func hidesCapturedCursorDuringGrant() async throws {
+        let harness = Harness(usesLocalMouseCursor: true)
+        let session = harness.session()
+        let run = Task { await session.run() }
+        defer {
+            harness.core.close()
+        }
+        harness.core.emit(.viewerMonitors(monitors))
+        try await eventually {
+            harness.captures.captures.count == 2 && harness.captures.captures.allSatisfy(\.isRunning)
+        }
+        harness.core.emit(.mouseControlChanged(true))
+        harness.core.emit(.mouseControlChanged(false))
+        try await eventually {
+            harness.captures.captures.allSatisfy { $0.cursorVisibilityUpdates == [false, true] }
+        }
+        await session.stop()
+        _ = await run.value
     }
 
     @Test("The stream is fitted to the size setting; the virtual display keeps the monitor's size")

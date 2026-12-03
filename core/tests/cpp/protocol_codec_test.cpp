@@ -91,7 +91,10 @@ std::vector<ControlMessage> boundary_messages() {
                               .bitrate_kbps = 510},
         protocol::AudioStop{},
         protocol::MouseControlRequest{.request_id = 1, .enabled = true},
-        protocol::MouseControlState{.request_id = 0xFFFF'FFFF, .enabled = false},
+        protocol::MouseControlState{
+            .request_id = 0xFFFF'FFFF, .enabled = true, .allows_builtin_display = true},
+        protocol::MouseBuiltinExit{.request_id = 0xFFFF'FFFF},
+        protocol::MouseTargetVisibleBottom{.stream_id = 3, .y = 1},
         protocol::MouseEvent{.request_id = 42,
                              .stream_id = 3,
                              .kind = protocol::MouseEventKind::Scroll,
@@ -137,6 +140,42 @@ TEST(ControlCodec, RejectsInvalidMouseControlAndEvents) {
     ASSERT_TRUE(state.has_value());
     state.value().back() = 2;
     EXPECT_EQ(protocol::decode_control(state.value()).error(), Error::ValueOutOfRange);
+}
+
+TEST(ControlCodec, ValidatesBuiltinMouseEventShape) {
+    using protocol::MouseEvent;
+    using protocol::MouseEventKind;
+    const auto target = protocol::kBuiltinMouseTarget;
+    const MouseEvent enter{
+        .request_id = 17, .stream_id = target, .kind = MouseEventKind::EnterBuiltin, .x = 65535};
+    const MouseEvent move{
+        .request_id = 17, .stream_id = target, .x = static_cast<std::uint16_t>(-4096), .y = 4096};
+    for (const auto& event : {enter, move}) {
+        const auto bytes = protocol::encode_control(event);
+        ASSERT_TRUE(bytes.has_value());
+        const auto decoded = protocol::decode_control(bytes.value());
+        ASSERT_TRUE(decoded.has_value());
+        EXPECT_EQ(std::get<MouseEvent>(decoded.value()), event);
+    }
+
+    auto invalid_enter = enter;
+    invalid_enter.stream_id = 3;
+    EXPECT_EQ(protocol::encode_control(invalid_enter).error(), Error::ValueOutOfRange);
+    invalid_enter = enter;
+    invalid_enter.y = 1;
+    EXPECT_EQ(protocol::encode_control(invalid_enter).error(), Error::ValueOutOfRange);
+
+    auto invalid_move = move;
+    invalid_move.y = 4097;
+    EXPECT_EQ(protocol::encode_control(invalid_move).error(), Error::ValueOutOfRange);
+    auto button =
+        MouseEvent{.request_id = 17, .stream_id = target, .kind = MouseEventKind::ButtonUp};
+    EXPECT_TRUE(protocol::encode_control(button).has_value());
+    button.x = 1;
+    EXPECT_EQ(protocol::encode_control(button).error(), Error::ValueOutOfRange);
+
+    EXPECT_EQ(protocol::encode_control(protocol::MouseTargetVisibleBottom{.y = 0}).error(),
+              Error::ValueOutOfRange);
 }
 
 TEST(ControlCodec, TabletsSayHelloWithTheirPlatform) {
@@ -195,7 +234,8 @@ TEST(ControlCodec, AudioAndMouseCapabilitiesAreKnownFlags) {
     const ControlMessage capabilities = protocol::Capabilities{
         .codecs = protocol::kCodecH264AnnexB,
         .max_streams = 1,
-        .flags = protocol::kCapabilityPlaysAudio | protocol::kCapabilityMouseControl,
+        .flags = protocol::kCapabilityPlaysAudio | protocol::kCapabilityMouseControl |
+                 protocol::kCapabilityLocalMouseCursor | protocol::kCapabilityBuiltinMouseTarget,
         .max_width = 1920,
         .max_height = 1080,
         .max_refresh_hz = 60};
@@ -206,7 +246,7 @@ TEST(ControlCodec, AudioAndMouseCapabilitiesAreKnownFlags) {
     EXPECT_EQ(decoded.value(), capabilities);
 
     auto unknown = std::get<protocol::Capabilities>(capabilities);
-    unknown.flags = 1U << 4U;
+    unknown.flags = 1U << 6U;
     EXPECT_FALSE(protocol::encode_control(unknown).has_value());
 }
 

@@ -15,14 +15,15 @@
 #ifndef OutputDir
   #define OutputDir AddBackslash(SourcePath) + "..\build\installer"
 #endif
+#define AppDisplayName "Osplay Ryan Fork"
 #define RepoDir AddBackslash(SourcePath) + "..\.."
 
 [Setup]
 ; Never change AppId: upgrades and the uninstaller find an installed Osplay by it.
 AppId={{E6A6020B-BBB0-4C02-A8F0-5C134954A530}
-AppName=Osplay
+AppName={#AppDisplayName}
 AppVersion={#AppVersion}
-AppVerName=Osplay {#AppVersion}
+AppVerName={#AppDisplayName} {#AppVersion}
 AppPublisher=Akinalp Fidan
 AppPublisherURL=https://github.com/akinalpfdn/osplay
 AppSupportURL=https://github.com/akinalpfdn/osplay/issues
@@ -40,7 +41,7 @@ MinVersion=10.0.19045
 LicenseFile={#StageDir}\licenses\LICENSE.txt
 SetupIconFile={#RepoDir}\windows\app\Osplay.App\Assets\Osplay.ico
 UninstallDisplayIcon={app}\Osplay.exe
-UninstallDisplayName=Osplay
+UninstallDisplayName={#AppDisplayName}
 OutputDir={#OutputDir}
 ; No version in the name, so releases/latest/download/Osplay-Setup.exe always works.
 OutputBaseFilename=Osplay-Setup
@@ -63,11 +64,15 @@ Source: "{#StageDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversio
 Source: "{#StageDir}\accessory\*"; DestDir: "{app}\accessory"; Flags: ignoreversion
 Source: "{#StageDir}\usbdk\UsbDk.msi"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
+[InstallDelete]
+; The previous installer created this shortcut. Replace it during upgrades.
+Type: files; Name: "{autoprograms}\Osplay.lnk"
+
 [Icons]
-Name: "{autoprograms}\Osplay"; Filename: "{app}\Osplay.exe"
+Name: "{autoprograms}\{#AppDisplayName}"; Filename: "{app}\Osplay.exe"
 
 [Run]
-Filename: "{app}\Osplay.exe"; Description: "{cm:LaunchProgram,Osplay}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\Osplay.exe"; Description: "{cm:LaunchProgram,{#AppDisplayName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallDelete]
 ; The helper's logs.

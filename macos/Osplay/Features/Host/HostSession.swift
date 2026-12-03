@@ -1,4 +1,5 @@
 import CoreBridge
+import CoreGraphics
 import Foundation
 import OSLog
 
@@ -8,7 +9,11 @@ protocol HostCoreSession: AnyObject, Sendable {
     func confirmPairing(_ accepted: Bool) throws(CoreError)
     func requestRoleSwap() throws(CoreError)
     func answerRoleSwap(_ answer: RoleSwapAnswer) throws(CoreError)
-    func setMouseControl(_ enabled: Bool) throws(CoreError)
+    func setMouseControl(_ enabled: Bool, allowsBuiltInDisplay: Bool) throws(CoreError)
+    var usesLocalMouseCursor: Bool { get }
+    var supportsBuiltInMouseTarget: Bool { get }
+    func setMouseTargetVisibleBottom(streamID: UInt8, y: UInt16) throws(CoreError)
+    func leaveBuiltInMouseTarget() throws(CoreError)
     func configureStreams(_ streams: [StreamConfiguration]) throws(CoreError)
     func push(_ unit: AccessUnit) throws(CoreError)
     func startAudio(_ format: AudioFormat) throws(CoreError)
@@ -69,8 +74,9 @@ actor HostSession {
         /// Streams are configured; each runs on the virtual display with the given ID.
         case streaming([LentDisplay])
         case statistics(SessionStatistics)
-        case mouseControlRequested(Bool)
+        case mouseControlRequested(Bool, supportsBuiltInDisplay: Bool)
         case mouseControlChanged(Bool)
+        case mouseBuiltInExited
         case mouseInput(ViewerMouseEvent, MouseInputTarget)
         /// The other computer asks to reverse the roles; answer with `answerRoleSwap`.
         case roleSwapRequested(peerPublicKey: [UInt8])
@@ -98,6 +104,8 @@ actor HostSession {
     private let dump: StreamDump?
     private var pipelines: [UInt8: StreamPipeline] = [:]
     private var mouseTargets: [UInt8: MouseInputTarget] = [:]
+    private var builtInMouseTarget: MouseInputTarget?
+    private var captureUsesWindowsCursor = false
     /// Taken from `budget` for this viewer; given back as its displays go.
     private var heldDisplays = 0
     private var failure: HostSessionError?
@@ -154,11 +162,25 @@ actor HostSession {
                     return failure
                 }
             case .mouseControlRequested(let enabled):
-                eventSink.yield(.mouseControlRequested(enabled))
+                eventSink.yield(
+                    .mouseControlRequested(
+                        enabled,
+                        supportsBuiltInDisplay: core.supportsBuiltInMouseTarget
+                            && MouseInputTarget.builtInDisplay() != nil))
             case .mouseControlChanged(let enabled):
+                if !enabled { builtInMouseTarget = nil }
                 eventSink.yield(.mouseControlChanged(enabled))
+                let useWindowsCursor = enabled && core.usesLocalMouseCursor
+                if captureUsesWindowsCursor != useWindowsCursor {
+                    captureUsesWindowsCursor = useWindowsCursor
+                    for pipeline in pipelines.values {
+                        await pipeline.setCursorVisible(!useWindowsCursor)
+                    }
+                }
             case .mouseEvent(let mouse):
-                if let target = mouseTargets[mouse.streamID] {
+                if mouse.streamID == CoreSession.builtInMouseTarget {
+                    handleBuiltInMouse(mouse)
+                } else if let target = mouseTargets[mouse.streamID] {
                     eventSink.yield(.mouseInput(mouse, target))
                 }
             case .statistics(let statistics):
@@ -264,8 +286,56 @@ actor HostSession {
         }
     }
 
-    func setMouseControl(_ enabled: Bool) throws(CoreError) {
-        try core.setMouseControl(enabled)
+    func setMouseControl(_ enabled: Bool, allowsBuiltInDisplay: Bool = false) throws(CoreError) {
+        let target = enabled && allowsBuiltInDisplay ? MouseInputTarget.builtInDisplay() : nil
+        if enabled, allowsBuiltInDisplay, target == nil { throw .invalidState }
+        if target != nil {
+            for (streamID, mouseTarget) in mouseTargets where mouseTarget.visibleHeight < mouseTarget.fullHeight {
+                let bottom = UInt16((mouseTarget.visibleHeight - 1) * Int(UInt16.max) / (mouseTarget.fullHeight - 1))
+                try core.setMouseTargetVisibleBottom(streamID: streamID, y: bottom)
+            }
+        }
+        try core.setMouseControl(enabled, allowsBuiltInDisplay: target != nil)
+        builtInMouseTarget = target
+    }
+
+    private func handleBuiltInMouse(_ mouse: ViewerMouseEvent) {
+        guard var target = builtInMouseTarget,
+            CGDisplayIsBuiltin(target.displayID) != 0,
+            CGDisplayIsActive(target.displayID) != 0,
+            CGDisplayIsInMirrorSet(target.displayID) == 0
+        else {
+            try? setMouseControl(false)
+            eventSink.yield(.mouseControlChanged(false))
+            return
+        }
+        let bounds = CGDisplayBounds(target.displayID)
+        if mouse.kind == .enterBuiltIn {
+            target.builtInLocation = CGPoint(
+                x: bounds.minX + CGFloat(mouse.x) / CGFloat(UInt16.max) * (bounds.width - 1),
+                y: bounds.minY + min(8, bounds.height - 1))
+        } else if let current = target.builtInLocation, mouse.kind == .move {
+            let x = current.x + CGFloat(Int16(bitPattern: mouse.x))
+            let y = current.y + CGFloat(Int16(bitPattern: mouse.y))
+            if y < bounds.minY {
+                target.builtInLocation = nil
+                builtInMouseTarget = target
+                do throws(CoreError) {
+                    try core.leaveBuiltInMouseTarget()
+                    eventSink.yield(.mouseBuiltInExited)
+                } catch {
+                    try? setMouseControl(false)
+                    eventSink.yield(.mouseControlChanged(false))
+                }
+                return
+            }
+            target.builtInLocation = CGPoint(
+                x: min(bounds.maxX - 1, max(bounds.minX, x)),
+                y: min(bounds.maxY - 1, y))
+        }
+        guard target.builtInLocation != nil else { return }
+        builtInMouseTarget = target
+        eventSink.yield(.mouseInput(mouse, target))
     }
 
     /// Frames captured so far per stream, for diagnostics.
@@ -369,7 +439,7 @@ actor HostSession {
     private func stopStream(_ streamID: UInt8) async {
         guard let pipeline = pipelines.removeValue(forKey: streamID) else { return }
         mouseTargets.removeValue(forKey: streamID)
-        try? core.setMouseControl(false)
+        try? setMouseControl(false)
         eventSink.yield(.mouseControlChanged(false))
         await pipeline.stop()
         await displays.returnDisplay(pipeline.displayID)
@@ -381,6 +451,7 @@ actor HostSession {
         let running = pipelines.keys.sorted().compactMap { pipelines[$0] }
         pipelines.removeAll()
         mouseTargets.removeAll()
+        builtInMouseTarget = nil
         for pipeline in running {
             await pipeline.stop()
         }

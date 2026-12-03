@@ -516,6 +516,26 @@ public:
 
     void post(std::function<void()> work) { asio::post(io_, std::move(work)); }
 
+    static bool merge_mouse_moves(protocol::MouseEvent& queued, const protocol::MouseEvent& next) {
+        if (queued.kind != protocol::MouseEventKind::Move || queued.stream_id != next.stream_id ||
+            queued.request_id != next.request_id) {
+            return false;
+        }
+        if (queued.stream_id != protocol::kBuiltinMouseTarget) {
+            queued = next;
+            return true;
+        }
+        const int dx = static_cast<std::int16_t>(queued.x) + static_cast<std::int16_t>(next.x);
+        const int dy = static_cast<std::int16_t>(queued.y) + static_cast<std::int16_t>(next.y);
+        constexpr int limit = protocol::kMaxRelativeMouseDelta;
+        if (dx < -limit || dx > limit || dy < -limit || dy > limit) {
+            return false;
+        }
+        queued.x = static_cast<std::uint16_t>(dx);
+        queued.y = static_cast<std::uint16_t>(dy);
+        return true;
+    }
+
     void post_mouse_event(protocol::MouseEvent event) {
         event.request_id = outgoing_mouse_grant_.load();
         if (event.request_id == 0) {
@@ -528,12 +548,10 @@ public:
                 return; // the queued flush revokes this grant
             }
             const bool move = event.kind == protocol::MouseEventKind::Move;
-            if (move && !mouse_queue_.empty() &&
-                mouse_queue_.back().kind == protocol::MouseEventKind::Move &&
-                mouse_queue_.back().stream_id == event.stream_id &&
-                mouse_queue_.back().request_id == event.request_id) {
-                mouse_queue_.back() = event;
-            } else if (mouse_queue_.size() < kMaxQueuedMouseEvents) {
+            if (move && !mouse_queue_.empty() && merge_mouse_moves(mouse_queue_.back(), event)) {
+                return; // the existing flush will send the merged event
+            }
+            if (mouse_queue_.size() < kMaxQueuedMouseEvents) {
                 mouse_queue_.push_back(event);
             } else if (!move) {
                 mouse_queue_overflow_ = event.request_id;
@@ -574,10 +592,35 @@ public:
         }
     }
 
+    [[nodiscard]] bool uses_local_mouse_cursor() const {
+        return (mouse_capabilities_.load() & protocol::kCapabilityLocalMouseCursor) != 0;
+    }
+
+    [[nodiscard]] bool supports_builtin_mouse_target() const {
+        constexpr std::uint8_t required =
+            protocol::kCapabilityLocalMouseCursor | protocol::kCapabilityBuiltinMouseTarget;
+        return (mouse_capabilities_.load() & required) == required;
+    }
+
+    [[nodiscard]] bool allows_builtin_mouse_target() const { return builtin_mouse_allowed_.load(); }
+
+    [[nodiscard]] std::uint16_t mouse_target_visible_bottom(std::uint8_t stream_id) const {
+        return stream_id < mouse_visible_bottom_.size() ? mouse_visible_bottom_[stream_id].load()
+                                                        : UINT16_MAX;
+    }
+
     session::SessionEngine& engine() { return engine_; }
     static TimePoint now() { return Clock::now(); }
 
     // --- SessionTransport (I/O thread) ---
+
+    void set_mouse_capabilities(std::uint8_t flags) override { mouse_capabilities_.store(flags); }
+
+    void set_builtin_mouse_allowed(bool allowed) override { builtin_mouse_allowed_.store(allowed); }
+
+    void set_mouse_target_visible_bottom(std::uint8_t stream_id, std::uint16_t y) override {
+        mouse_visible_bottom_[stream_id].store(y);
+    }
 
     void set_outgoing_mouse_grant(std::uint32_t request_id) override {
         outgoing_mouse_grant_.store(request_id);
@@ -1038,6 +1081,10 @@ private:
     std::optional<udp::endpoint> media_peer_;
     std::deque<std::vector<std::uint8_t>> control_queue_;
     std::atomic<std::uint32_t> outgoing_mouse_grant_{0};
+    std::atomic<std::uint8_t> mouse_capabilities_{0};
+    std::atomic<bool> builtin_mouse_allowed_{false};
+    std::array<std::atomic<std::uint16_t>, protocol::kMaxStreams> mouse_visible_bottom_{
+        UINT16_MAX, UINT16_MAX, UINT16_MAX, UINT16_MAX};
     std::mutex mouse_queue_mutex_;
     std::deque<protocol::MouseEvent> mouse_queue_;
     bool mouse_flush_posted_ = false;
@@ -1228,10 +1275,43 @@ Status<Error> AsioSession::request_mouse_control(bool enabled) {
         Status<Error>::failure(Error::ConnectionClosed));
 }
 
-Status<Error> AsioSession::set_mouse_control(bool enabled) {
+Status<Error> AsioSession::set_mouse_control(bool enabled, bool allows_builtin_display) {
     return impl_->run_sync(
-        [this, enabled] { return impl_->engine().set_mouse_control(enabled, Impl::now()); },
+        [this, enabled, allows_builtin_display] {
+            return impl_->engine().set_mouse_control(enabled, Impl::now(), allows_builtin_display);
+        },
         Status<Error>::failure(Error::ConnectionClosed));
+}
+
+Status<Error> AsioSession::leave_builtin_mouse_target() {
+    return impl_->run_sync(
+        [this] { return impl_->engine().leave_builtin_mouse_target(Impl::now()); },
+        Status<Error>::failure(Error::ConnectionClosed));
+}
+
+bool AsioSession::uses_local_mouse_cursor() const {
+    return impl_->uses_local_mouse_cursor();
+}
+
+bool AsioSession::supports_builtin_mouse_target() const {
+    return impl_->supports_builtin_mouse_target();
+}
+
+bool AsioSession::allows_builtin_mouse_target() const {
+    return impl_->allows_builtin_mouse_target();
+}
+
+Status<Error> AsioSession::set_mouse_target_visible_bottom(std::uint8_t stream_id,
+                                                           std::uint16_t y) {
+    return impl_->run_sync(
+        [this, stream_id, y] {
+            return impl_->engine().set_mouse_target_visible_bottom(stream_id, y, Impl::now());
+        },
+        Status<Error>::failure(Error::ConnectionClosed));
+}
+
+std::uint16_t AsioSession::mouse_target_visible_bottom(std::uint8_t stream_id) const {
+    return impl_->mouse_target_visible_bottom(stream_id);
 }
 
 void AsioSession::push_mouse_event(const protocol::MouseEvent& event) {

@@ -241,6 +241,49 @@ TEST(AudioPlayout, AStallRefillsALargerReserveAndPlaysOn) {
     EXPECT_TRUE(stats.playing) << "sound came back";
 }
 
+TEST(AudioPlayout, FadesIntoAndOutOfAnUnderrunWithoutMovingTheCaptureTime) {
+    media::AudioPlayoutTunables tunables;
+    tunables.max_concealed_in_a_row = 0;
+    tunables.max_rate_change = 0.0;
+    Player player(tunables);
+    const auto packets = encoded_tone(40);
+    constexpr std::size_t kPlayedPackets = 20;
+    for (std::size_t i = 0; i < kPlayedPackets; ++i) {
+        player.playout.push(packets[i].view());
+        player.now += milliseconds(10);
+        player.read();
+    }
+
+    std::array<float, 2> previous{};
+    std::array<float, 2> output{};
+    std::uint64_t capture = 0;
+    for (std::size_t i = 0; i < kFrame * 3; ++i) {
+        player.now += Microseconds{21};
+        capture = player.playout.read(output, 2, player.now);
+        if (capture == 0) {
+            break;
+        }
+        previous = output;
+    }
+    ASSERT_EQ(capture, 0U);
+    ASSERT_EQ(player.playout.stats().underruns, 1U);
+    ASSERT_GT(std::abs(previous[0]), 0.01F);
+    EXPECT_NEAR(output[0], previous[0] * (47.0F / 48.0F), 0.00001F);
+
+    std::array<float, kFrame * 2> refill{};
+    EXPECT_EQ(player.playout.read(refill, 2, player.now), 0U);
+    EXPECT_NEAR(refill[0], previous[0] * (46.0F / 48.0F), 0.00001F);
+    EXPECT_EQ(refill[46 * 2], 0.0F);
+
+    for (std::size_t i = kPlayedPackets; i < kPlayedPackets + 5; ++i) {
+        player.playout.push(packets[i].view());
+    }
+    capture = player.playout.read(refill, 2, player.now);
+    EXPECT_EQ(capture, packets[kPlayedPackets].capture_time_us - 42);
+    EXPECT_LT(std::abs(refill[0]), 0.03F);
+    EXPECT_GT(rms(std::span(refill).subspan(48 * 2)), 0.1);
+}
+
 TEST(AudioPlayout, ACalmNetworkLowersTheReserveAgain) {
     Player player;
     const auto packets = encoded_tone(3'500);

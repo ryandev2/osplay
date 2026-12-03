@@ -67,6 +67,7 @@ public:
     int audio_stops = 0;
     std::vector<bool> mouse_requests;
     std::vector<bool> mouse_states;
+    std::size_t mouse_builtin_exits = 0;
     std::vector<protocol::MouseEvent> mouse_events;
 
     void on_state(SessionState state, std::optional<Error> reason) override {
@@ -121,6 +122,7 @@ public:
     void on_audio_stopped() override { ++audio_stops; }
     void on_mouse_control_requested(bool enabled) override { mouse_requests.push_back(enabled); }
     void on_mouse_control_changed(bool enabled) override { mouse_states.push_back(enabled); }
+    void on_mouse_builtin_exit() override { ++mouse_builtin_exits; }
     void on_mouse_event(const protocol::MouseEvent& event) override {
         mouse_events.push_back(event);
     }
@@ -150,6 +152,15 @@ public:
     [[nodiscard]] std::uint16_t local_media_port() const override { return 40'000; }
     void close() override;
 
+    void set_mouse_capabilities(std::uint8_t flags) override { mouse_flags = flags; }
+    void set_builtin_mouse_allowed(bool allowed) override { mouse_builtin_allowed = allowed; }
+    void set_mouse_target_visible_bottom(std::uint8_t id, std::uint16_t y) override {
+        mouse_visible_bottom.at(id) = y;
+    }
+
+    std::uint8_t mouse_flags = 0;
+    bool mouse_builtin_allowed = false;
+    std::array<std::uint16_t, protocol::kMaxStreams> mouse_visible_bottom{};
     std::optional<std::uint16_t> media_port;
     bool media_source_accepted = false;
     std::size_t datagrams_sent = 0;

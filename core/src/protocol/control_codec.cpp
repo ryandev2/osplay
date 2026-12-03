@@ -77,9 +77,9 @@ Check validate(const PairingConfirm& m) {
 
 Check validate(const Capabilities& m) {
     const bool codecs_ok = m.codecs != 0 && (m.codecs & ~kCodecH264AnnexB) == 0;
-    const auto known_flags =
-        static_cast<std::uint8_t>(kCapabilitySendsCursor | kCapabilityRendersCursor |
-                                  kCapabilityPlaysAudio | kCapabilityMouseControl);
+    const auto known_flags = static_cast<std::uint8_t>(
+        kCapabilitySendsCursor | kCapabilityRendersCursor | kCapabilityPlaysAudio |
+        kCapabilityMouseControl | kCapabilityLocalMouseCursor | kCapabilityBuiltinMouseTarget);
     const bool flags_ok = (m.flags & static_cast<std::uint8_t>(~known_flags)) == 0;
     if (!codecs_ok || !flags_ok || !in_range(m.max_streams, 1, kMaxStreams) ||
         !in_range(m.max_width, 320, 16384) || !in_range(m.max_height, 240, 16384) ||
@@ -213,25 +213,46 @@ Check validate(const MouseControlRequest& m) {
 }
 
 Check validate(const MouseControlState& m) {
+    return m.request_id != 0 && (!m.allows_builtin_display || m.enabled)
+               ? ok()
+               : fail(Error::ValueOutOfRange);
+}
+
+Check validate(const MouseBuiltinExit& m) {
     return m.request_id != 0 ? ok() : fail(Error::ValueOutOfRange);
 }
 
+Check validate(const MouseTargetVisibleBottom& m) {
+    return valid_stream(m.stream_id) && m.y > 0 ? ok() : fail(Error::ValueOutOfRange);
+}
+
 Check validate(const MouseEvent& m) {
-    if (m.request_id == 0 || !valid_stream(m.stream_id)) {
+    const bool builtin = m.stream_id == kBuiltinMouseTarget;
+    if (m.request_id == 0 || (!builtin && !valid_stream(m.stream_id))) {
         return fail(Error::ValueOutOfRange);
     }
     const bool no_scroll = m.wheel_x == 0 && m.wheel_y == 0;
+    const bool origin_ok = !builtin || (m.x == 0 && m.y == 0);
     switch (m.kind) {
-    case MouseEventKind::Move:
-        return m.button == 0 && no_scroll ? ok() : fail(Error::ValueOutOfRange);
+    case MouseEventKind::Move: {
+        const auto dx = static_cast<std::int16_t>(m.x);
+        const auto dy = static_cast<std::int16_t>(m.y);
+        const bool delta_ok =
+            !builtin || (dx >= -kMaxRelativeMouseDelta && dx <= kMaxRelativeMouseDelta &&
+                         dy >= -kMaxRelativeMouseDelta && dy <= kMaxRelativeMouseDelta);
+        return m.button == 0 && no_scroll && delta_ok ? ok() : fail(Error::ValueOutOfRange);
+    }
     case MouseEventKind::ButtonDown:
     case MouseEventKind::ButtonUp:
-        return m.button <= 4 && no_scroll ? ok() : fail(Error::ValueOutOfRange);
+        return m.button <= 4 && no_scroll && origin_ok ? ok() : fail(Error::ValueOutOfRange);
     case MouseEventKind::Scroll:
-        return m.button == 0 && !no_scroll && m.wheel_x >= -120 && m.wheel_x <= 120 &&
+        return m.button == 0 && !no_scroll && origin_ok && m.wheel_x >= -120 && m.wheel_x <= 120 &&
                        m.wheel_y >= -120 && m.wheel_y <= 120
                    ? ok()
                    : fail(Error::ValueOutOfRange);
+    case MouseEventKind::EnterBuiltin:
+        return builtin && m.y == 0 && m.button == 0 && no_scroll ? ok()
+                                                                 : fail(Error::ValueOutOfRange);
     }
     return fail(Error::ValueOutOfRange);
 }
@@ -452,9 +473,8 @@ Decoded read_audio_config(Reader& r) {
     return m;
 }
 
-template <typename Message>
-Decoded read_mouse_access(Reader& r) {
-    Message m;
+Decoded read_mouse_request(Reader& r) {
+    MouseControlRequest m;
     std::uint8_t enabled = 0;
     if (!r.u32(m.request_id) || !r.u8(enabled)) {
         return decode_failure(Error::Truncated);
@@ -463,6 +483,36 @@ Decoded read_mouse_access(Reader& r) {
         return decode_failure(Error::ValueOutOfRange);
     }
     m.enabled = enabled != 0;
+    return m;
+}
+
+Decoded read_mouse_state(Reader& r) {
+    MouseControlState m;
+    std::uint8_t flags = 0;
+    if (!r.u32(m.request_id) || !r.u8(flags)) {
+        return decode_failure(Error::Truncated);
+    }
+    if (flags != 0 && flags != 1 && flags != 3) {
+        return decode_failure(Error::ValueOutOfRange);
+    }
+    m.enabled = (flags & 1U) != 0;
+    m.allows_builtin_display = (flags & 2U) != 0;
+    return m;
+}
+
+Decoded read_mouse_builtin_exit(Reader& r) {
+    MouseBuiltinExit m;
+    if (!r.u32(m.request_id)) {
+        return decode_failure(Error::Truncated);
+    }
+    return m;
+}
+
+Decoded read_mouse_target_visible_bottom(Reader& r) {
+    MouseTargetVisibleBottom m;
+    if (!r.u8(m.stream_id) || !r.u16(m.y)) {
+        return decode_failure(Error::Truncated);
+    }
     return m;
 }
 
@@ -524,11 +574,15 @@ Decoded read_body(std::uint8_t type, Reader& r) {
     case ControlType::AudioStop:
         return AudioStop{};
     case ControlType::MouseControlRequest:
-        return read_mouse_access<MouseControlRequest>(r);
+        return read_mouse_request(r);
     case ControlType::MouseControlState:
-        return read_mouse_access<MouseControlState>(r);
+        return read_mouse_state(r);
     case ControlType::MouseEvent:
         return read_mouse_event(r);
+    case ControlType::MouseBuiltinExit:
+        return read_mouse_builtin_exit(r);
+    case ControlType::MouseTargetVisibleBottom:
+        return read_mouse_target_visible_bottom(r);
     }
     return decode_failure(Error::UnknownType);
 }
@@ -650,7 +704,12 @@ void write_body(Writer& w, const ControlMessage& message) {
                    },
                    [&](const MouseControlState& m) {
                        w.u32(m.request_id);
-                       w.u8(m.enabled ? 1 : 0);
+                       w.u8(m.allows_builtin_display ? 3 : (m.enabled ? 1 : 0));
+                   },
+                   [&](const MouseBuiltinExit& m) { w.u32(m.request_id); },
+                   [&](const MouseTargetVisibleBottom& m) {
+                       w.u8(m.stream_id);
+                       w.u16(m.y);
                    },
                    [&](const MouseEvent& m) {
                        w.u32(m.request_id);

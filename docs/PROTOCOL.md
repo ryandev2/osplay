@@ -1,6 +1,6 @@
 # Osplay wire protocol
 
-Version 1.4. This document is authoritative: `core/src/protocol/` implements it, and
+Version 1.5. This document is authoritative: `core/src/protocol/` implements it, and
 `protocol/tools/generate_fixtures.py` independently encodes the binary fixtures in
 `protocol/fixtures/` from it. Both implementations must agree byte for byte.
 
@@ -102,6 +102,8 @@ messages (4112 with the 16-byte AEAD tag). A control message is:
 | 0x17 | MouseControlRequest | viewer → host | request or cancel mouse control (minor version 4) |
 | 0x18 | MouseControlState | host → viewer | grant, refuse or revoke mouse control (minor version 4) |
 | 0x19 | MouseEvent | viewer → host | mouse input for a currently shared screen (minor version 4) |
+| 0x1A | MouseBuiltinExit | host → viewer | return from the Mac built-in display (minor version 5) |
+| 0x1B | MouseTargetVisibleBottom | host → viewer | bottom of usable area on a viewer stream (minor version 5) |
 
 Stream IDs are 0–3. Monitor IDs are 0–255 and chosen by the viewer.
 
@@ -136,7 +138,7 @@ Stream IDs are 0–3. Monitor IDs are 0–255 and chosen by the viewer.
 |-------|------|--------|
 | codecs | u32 | bit 0: H.264 Annex B. Other bits reserved. At least one bit set. |
 | max_streams | u8 | 1–4 |
-| flags | u8 | bit 0: sends a cursor stream; bit 1: renders a cursor stream; bit 2: plays audio (minor version 3); bit 3: mouse control (minor version 4). Other bits reserved. |
+| flags | u8 | bit 0: sends a cursor stream; bit 1: renders a cursor stream; bit 2: plays audio (minor version 3); bit 3: mouse control (minor version 4); bit 4: local viewer mouse cursor (minor version 5); bit 5: built-in Mac display mouse target (minor version 5). Other bits reserved. |
 | max_width | u16 | 320–16384 |
 | max_height | u16 | 240–16384 |
 | max_refresh_hz | u16 | 24–1000 |
@@ -153,6 +155,9 @@ Peers before minor version 3 refuse a Capabilities message with bit 2 set (Error
 
 A Windows viewer and a Mac host may set bit 3 when both peers know minor version 4.
 Mouse messages require both flags. The flag offers the capability and grants no input authority.
+Peers advertise bits 4 and 5 only when both sides support minor version 5. The local cursor is enabled
+when both sides advertise it. The built-in display requires both sides to advertise both bits, plus
+a separate host grant. The built-in display never becomes a video stream.
 
 ### 0x05 ViewerMonitors
 
@@ -315,7 +320,7 @@ No fields. The host sends no sound until its next AudioConfig.
 | Field | Type | Values |
 |-------|------|--------|
 | request_id | u32 | Nonzero ID picked by the viewer for this request |
-| enabled | u8 | 0 cancel/refuse/revoke, 1 request/grant |
+| state | u8 | 0 cancel/refuse/revoke, 1 request/grant for shared displays, 3 grant including the built-in Mac display (MouseControlState only, with the capability negotiated) |
 
 A paired Windows viewer requests control only after a stream starts. The Mac host asks its local
 user before granting that request. The host can revoke at any time. A pause, a stopped stream or
@@ -327,8 +332,8 @@ prior requests are ignored.
 | Field | Type | Values |
 |-------|------|--------|
 | request_id | u32 | The current granted request ID |
-| stream_id | u8 | An active stream of this viewer |
-| kind | u8 | 0 motion, 1 button down, 2 button up, 3 scroll |
+| stream_id | u8 | An active stream of this viewer, or 255 for the built-in Mac display |
+| kind | u8 | 0 motion, 1 button down, 2 button up, 3 scroll, 4 enter the built-in Mac display |
 | x | u16 | Normalized horizontal cursor coordinate in the full presented frame |
 | y | u16 | Normalized vertical cursor coordinate in the full presented frame, from top to bottom |
 | button | u8 | Left, right, middle, extra 1 or extra 2 (0–4) for a button event, otherwise 0 |
@@ -338,6 +343,34 @@ prior requests are ignored.
 At least one scroll axis is nonzero for a scroll event. The host discards events outside the
 active grant and revokes it if it receives more than 500 mouse events within its rate window.
 The host maps screen positions to its virtual displays and enforces the visible area.
+
+Target 255 requires the built-in scope for the active grant. The viewer enters it with kind 4:
+`x` is the normalized horizontal entry position. The `y`, button and wheel fields are 0. While this
+target is active, only events targeting 255 are processed. A move uses `x` and `y` as signed
+16-bit relative deltas bounded to ±4096 per axis. A button or scroll uses `x = y = 0`. The
+viewer captures input only while its Osplay window is active.
+
+### 0x1A MouseBuiltinExit
+
+| Field | Type | Values |
+|-------|------|--------|
+| request_id | u32 | The current granted request ID |
+
+The host ends the active built-in handoff and releases held buttons. Relative events in flight
+are ignored. The viewer restores ordinary absolute cursor routing on the shared displays.
+The scoped grant stays in effect, so the viewer may enter the built-in target again.
+
+### 0x1B MouseTargetVisibleBottom
+
+| Field | Type | Values |
+|-------|------|--------|
+| stream_id | u8 | A configured viewer stream (0–3) |
+| y | u16 | Last usable normalized Y coordinate (1–65535), default 65535 |
+
+After stream configuration, the host may publish the last usable Y coordinate before granting
+mouse control. A viewer can then place the built-in-display handoff edge above an unusable
+bottom strip while keeping its absolute coordinate mapping based on the full displayed frame.
+This message requires the negotiated built-in capability and grants no input authority.
 
 ## Media channel (UDP)
 

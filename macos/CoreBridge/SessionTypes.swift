@@ -165,9 +165,12 @@ public struct SessionCapabilities: Sendable, Equatable {
     }
 
     var raw: osplay_capabilities {
-        osplay_capabilities(
-            codecs: OSPLAY_CODEC_H264_ANNEX_B, max_streams: UInt8(clamping: maximumStreams),
-            flags: playsAudio ? UInt8(OSPLAY_CAPABILITY_PLAYS_AUDIO) : 0,
+        var flags = playsAudio ? UInt8(OSPLAY_CAPABILITY_PLAYS_AUDIO) : 0
+        #if os(macOS)
+            flags |= UInt8(OSPLAY_CAPABILITY_LOCAL_MOUSE_CURSOR | OSPLAY_CAPABILITY_BUILTIN_MOUSE_TARGET)
+        #endif
+        return osplay_capabilities(
+            codecs: OSPLAY_CODEC_H264_ANNEX_B, max_streams: UInt8(clamping: maximumStreams), flags: flags,
             max_width: UInt16(clamping: maximumWidth), max_height: UInt16(clamping: maximumHeight),
             max_refresh_hz: UInt16(clamping: maximumRefreshHz))
     }
@@ -437,7 +440,7 @@ public enum SessionLogLevel: Sendable {
 /// Everything a session reports, in the order the core reported it.
 /// Mouse coordinates are normalized over the Windows viewer's presentation surface.
 public struct ViewerMouseEvent: Sendable, Equatable {
-    public enum Kind: Sendable { case move, buttonDown, buttonUp, scroll }
+    public enum Kind: Sendable { case move, buttonDown, buttonUp, scroll, enterBuiltIn }
 
     public let streamID: UInt8
     public let kind: Kind
@@ -453,6 +456,7 @@ public struct ViewerMouseEvent: Sendable, Equatable {
         case OSPLAY_MOUSE_BUTTON_DOWN: kind = .buttonDown
         case OSPLAY_MOUSE_BUTTON_UP: kind = .buttonUp
         case OSPLAY_MOUSE_SCROLL: kind = .scroll
+        case OSPLAY_MOUSE_ENTER_BUILTIN: kind = .enterBuiltIn
         default: return nil
         }
         streamID = raw.stream_id

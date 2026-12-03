@@ -135,9 +135,19 @@ private:
         if (SUCCEEDED(result)) {
             result = client->GetService(IID_PPV_ARGS(&render));
         }
-        if (SUCCEEDED(result)) {
-            result = client->Start();
+        if (FAILED(result)) {
+            return failed("preparing the device buffer", result);
         }
+        // An empty endpoint can glitch when it starts or restarts after losing the device.
+        BYTE* initial_buffer = nullptr;
+        result = render->GetBuffer(buffer_frames, &initial_buffer);
+        if (SUCCEEDED(result)) {
+            result = render->ReleaseBuffer(buffer_frames, AUDCLNT_BUFFERFLAGS_SILENT);
+        }
+        if (FAILED(result)) {
+            return failed("priming the device buffer", result);
+        }
+        result = client->Start();
         if (FAILED(result)) {
             return failed("starting", result);
         }
