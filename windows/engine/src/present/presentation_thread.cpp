@@ -31,13 +31,13 @@ std::optional<std::uint8_t> button_for(UINT message, WPARAM wparam) {
     switch (message) {
     case WM_LBUTTONDOWN:
     case WM_LBUTTONUP:
-        return 0;
+        return std::uint8_t{0};
     case WM_RBUTTONDOWN:
     case WM_RBUTTONUP:
-        return 1;
+        return std::uint8_t{1};
     case WM_MBUTTONDOWN:
     case WM_MBUTTONUP:
-        return 2;
+        return std::uint8_t{2};
     case WM_XBUTTONDOWN:
     case WM_XBUTTONUP:
         return static_cast<std::uint8_t>(GET_XBUTTON_WPARAM(wparam) == XBUTTON1 ? 3 : 4);

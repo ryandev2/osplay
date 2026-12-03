@@ -998,7 +998,8 @@ Status<Error> SessionEngine::set_mouse_control(bool enabled, TimePoint now) {
 
 Status<Error> SessionEngine::push_mouse_event(protocol::MouseEvent event, TimePoint now) {
     if (config_.role != protocol::Role::Viewer || closing_ || state_ != SessionState::Streaming ||
-        !mouse_granted_ || !has_active_mouse_stream(event.stream_id)) {
+        !mouse_granted_ || (event.request_id != 0 && event.request_id != mouse_request_id_) ||
+        !has_active_mouse_stream(event.stream_id)) {
         return Status<Error>::failure(Error::InvalidState);
     }
     event.request_id = mouse_request_id_;
@@ -1038,6 +1039,7 @@ void SessionEngine::handle_mouse_state(const protocol::MouseControlState& state)
         clear_mouse_control();
     } else if (!mouse_granted_ && state_ == SessionState::Streaming) {
         mouse_granted_ = true;
+        transport_.set_outgoing_mouse_grant(mouse_request_id_);
         observer_.on_mouse_control_changed(true);
     }
 }
@@ -1067,6 +1069,8 @@ void SessionEngine::clear_mouse_control() {
     mouse_event_window_.reset();
     if (config_.role == protocol::Role::Host) {
         observer_.on_mouse_control_requested(false);
+    } else {
+        transport_.set_outgoing_mouse_grant(0);
     }
     observer_.on_mouse_control_changed(false);
 }

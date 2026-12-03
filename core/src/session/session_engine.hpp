@@ -145,6 +145,8 @@ public:
     virtual ~SessionTransport() = default;
     virtual void send_control(std::span<const std::uint8_t> frame) = 0;
     virtual void send_datagram(std::span<const std::uint8_t> datagram) = 0;
+    /// Viewer: tags locally queued input for this grant, or stops accepting it when zero.
+    virtual void set_outgoing_mouse_grant(std::uint32_t /*request_id*/) {}
     /// Viewer: send media to this UDP port on the host's address.
     virtual void set_media_destination_port(std::uint16_t port) = 0;
     /// Host: the datagram being processed came from the viewer; send media to its source.

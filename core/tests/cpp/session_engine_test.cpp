@@ -1004,6 +1004,15 @@ TEST(SessionEngine, WindowsMouseRequiresAndLosesPerSessionConsent) {
     ASSERT_TRUE(sim.viewer.engine.resume_stream(0, sim.network.now).has_value());
     sim.run_for(milliseconds(50));
     EXPECT_FALSE(sim.viewer.engine.push_mouse_event(move, sim.network.now).has_value());
+
+    ASSERT_TRUE(sim.viewer.engine.request_mouse_control(true, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    ASSERT_TRUE(sim.host.engine.set_mouse_control(true, sim.network.now).has_value());
+    sim.run_for(milliseconds(50));
+    auto earlier_move = move;
+    earlier_move.request_id = sim.host.observer.mouse_events.front().request_id;
+    EXPECT_FALSE(sim.viewer.engine.push_mouse_event(earlier_move, sim.network.now).has_value());
+    EXPECT_TRUE(sim.viewer.engine.push_mouse_event(move, sim.network.now).has_value());
 }
 
 TEST(SessionEngine, MouseCapabilityIsWithheldFromOlderPeers) {

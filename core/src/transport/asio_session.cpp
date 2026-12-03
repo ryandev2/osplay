@@ -516,22 +516,27 @@ public:
 
     void post(std::function<void()> work) { asio::post(io_, std::move(work)); }
 
-    void post_mouse_event(const protocol::MouseEvent& event) {
+    void post_mouse_event(protocol::MouseEvent event) {
+        event.request_id = outgoing_mouse_grant_.load();
+        if (event.request_id == 0) {
+            return;
+        }
         bool schedule = false;
         {
             const std::scoped_lock lock(mouse_queue_mutex_);
-            if (mouse_queue_overflow_) {
-                return; // the queued flush revokes the grant
+            if (mouse_queue_overflow_ == event.request_id) {
+                return; // the queued flush revokes this grant
             }
             const bool move = event.kind == protocol::MouseEventKind::Move;
             if (move && !mouse_queue_.empty() &&
                 mouse_queue_.back().kind == protocol::MouseEventKind::Move &&
-                mouse_queue_.back().stream_id == event.stream_id) {
+                mouse_queue_.back().stream_id == event.stream_id &&
+                mouse_queue_.back().request_id == event.request_id) {
                 mouse_queue_.back() = event;
             } else if (mouse_queue_.size() < kMaxQueuedMouseEvents) {
                 mouse_queue_.push_back(event);
             } else if (!move) {
-                mouse_queue_overflow_ = true;
+                mouse_queue_overflow_ = event.request_id;
             }
             schedule = !mouse_flush_posted_;
             mouse_flush_posted_ = true;
@@ -543,18 +548,21 @@ public:
 
     void flush_mouse_events() {
         std::deque<protocol::MouseEvent> events;
-        bool overflow = false;
+        std::uint32_t overflow = 0;
         {
             const std::scoped_lock lock(mouse_queue_mutex_);
             events.swap(mouse_queue_);
-            overflow = std::exchange(mouse_queue_overflow_, false);
+            overflow = std::exchange(mouse_queue_overflow_, 0);
             mouse_flush_posted_ = false;
         }
-        if (overflow) {
+        if (overflow != 0 && overflow == outgoing_mouse_grant_.load()) {
             static_cast<void>(engine_.request_mouse_control(false, now()));
             return;
         }
         for (const auto& event : events) {
+            if (event.request_id != outgoing_mouse_grant_.load()) {
+                continue;
+            }
             if (control_queue_.size() < kMaxQueuedMouseEvents) {
                 static_cast<void>(engine_.push_mouse_event(event, now()));
             } else if (event.kind != protocol::MouseEventKind::Move) {
@@ -570,6 +578,10 @@ public:
     static TimePoint now() { return Clock::now(); }
 
     // --- SessionTransport (I/O thread) ---
+
+    void set_outgoing_mouse_grant(std::uint32_t request_id) override {
+        outgoing_mouse_grant_.store(request_id);
+    }
 
     void send_control(std::span<const std::uint8_t> frame) override {
         if (socket_closed_) {
@@ -1025,10 +1037,11 @@ private:
     udp::endpoint datagram_source_;
     std::optional<udp::endpoint> media_peer_;
     std::deque<std::vector<std::uint8_t>> control_queue_;
+    std::atomic<std::uint32_t> outgoing_mouse_grant_{0};
     std::mutex mouse_queue_mutex_;
     std::deque<protocol::MouseEvent> mouse_queue_;
     bool mouse_flush_posted_ = false;
-    bool mouse_queue_overflow_ = false;
+    std::uint32_t mouse_queue_overflow_ = 0;
     std::deque<std::vector<std::uint8_t>> media_queue_; // stream link only
     std::size_t media_queued_bytes_ = 0;
     std::deque<std::vector<std::uint8_t>>* writing_from_ = nullptr;
