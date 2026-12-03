@@ -33,6 +33,25 @@ struct ThreeScreenCursorRouterTests {
         #expect(layout.pointPastEdge(at: current, movement: down) == CGPoint(x: 1450, y: -189))
     }
 
+    @Test("The Mac's sides cross to the corresponding monitor at the same relative height")
+    func macSidesGoToOuterMonitors() throws {
+        let shortened = CGRect(x: 950, y: -700, width: 1000, height: 510)
+        let layout = try #require(ThreeScreenCursorLayout(mac: mac, windows: [left, middle, shortened]))
+        let leftEdge = CGPoint(x: 0, y: 300)
+        let rightEdge = CGPoint(x: 899, y: 300)
+        let goLeft = CGVector(dx: -3, dy: 1)
+        let goRight = CGVector(dx: 3, dy: 1)
+        #expect(
+            layout.destination(from: CGPoint(x: 3, y: 299), at: leftEdge, movement: goLeft) == CGPoint(x: -53, y: -320))
+        #expect(
+            layout.destination(from: CGPoint(x: 896, y: 299), at: rightEdge, movement: goRight)
+                == CGPoint(x: 953, y: -445))
+        #expect(layout.pointPastEdge(at: leftEdge, movement: goLeft) == CGPoint(x: -1, y: 300))
+        #expect(layout.pointPastEdge(at: rightEdge, movement: goRight) == CGPoint(x: 901, y: 300))
+        #expect(layout.destination(from: nil, at: CGPoint(x: 4, y: 300), movement: goLeft) == nil)
+        #expect(layout.destination(from: nil, at: leftEdge, movement: goRight) == nil)
+    }
+
     @Test("Native crossings and sideways movement stay with Quartz")
     func preservesNativeCrossings() throws {
         let layout = try #require(ThreeScreenCursorLayout(mac: mac, windows: [left, middle, right]))

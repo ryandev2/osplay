@@ -1,7 +1,7 @@
 import AppKit
 import CoreGraphics
 
-/// Adds vertical cursor crossings to the row above the Mac where Quartz has no shared edge.
+/// Adds cursor crossings between the Mac and the monitor row where Quartz has no shared edge.
 @MainActor
 final class ThreeScreenCursorRouter {
     private var displayIDs: [CGDirectDisplayID] = []
@@ -52,7 +52,7 @@ final class ThreeScreenCursorRouter {
         let movement = CGVector(
             dx: CGFloat(mouse.getIntegerValueField(.mouseEventDeltaX)),
             dy: CGFloat(mouse.getIntegerValueField(.mouseEventDeltaY)))
-        guard ThreeScreenCursorLayout.isVertical(movement) else { return }
+        guard movement.dx != 0 || movement.dy != 0 else { return }
 
         let mac = CGMainDisplayID()
         guard CGDisplayIsBuiltin(mac) != 0, displayIDs.allSatisfy({ CGDisplayIsActive($0) != 0 }),
@@ -107,7 +107,9 @@ struct ThreeScreenCursorLayout {
     }
 
     func destination(from previous: CGPoint?, at current: CGPoint, movement: CGVector) -> CGPoint? {
-        guard Self.isVertical(movement) else { return nil }
+        guard Self.isVertical(movement) else {
+            return sideDestination(from: previous, at: current, deltaX: movement.dx)
+        }
         let middle = windows[1]
         if movement.dy < 0 {
             if mac.contains(current), current.y - mac.minY <= Self.edgeTolerance,
@@ -138,10 +140,26 @@ struct ThreeScreenCursorLayout {
 
     /// Checks for other displays immediately beyond the particular edge where the cursor leaves.
     func pointPastEdge(at current: CGPoint, movement: CGVector) -> CGPoint {
+        if !Self.isVertical(movement) {
+            return CGPoint(x: movement.dx < 0 ? mac.minX - 1 : mac.maxX + 1, y: current.y)
+        }
         if movement.dy > 0, let source = windows.first(where: { $0.contains(current) }) {
             return CGPoint(x: current.x, y: source.maxY + 1)
         }
         return CGPoint(x: current.x, y: mac.minY - 1)
+    }
+
+    private func sideDestination(from previous: CGPoint?, at current: CGPoint, deltaX: CGFloat) -> CGPoint? {
+        guard deltaX != 0, mac.contains(current), previous.map(mac.contains) ?? true else { return nil }
+        let goesLeft = deltaX < 0
+        let distanceToEdge = goesLeft ? current.x - mac.minX : mac.maxX - current.x
+        guard distanceToEdge <= Self.edgeTolerance else { return nil }
+
+        let target = goesLeft ? windows[0] : windows[2]
+        let fractionFromTop = (current.y - mac.minY) / mac.height
+        let inset = min(Self.landingInset, target.width / 2, target.height / 2)
+        let y = min(max(target.minY + fractionFromTop * target.height, target.minY + inset), target.maxY - inset)
+        return CGPoint(x: goesLeft ? target.maxX - inset : target.minX + inset, y: y)
     }
 
     private static func spans(_ display: CGRect, x: CGFloat) -> Bool {
