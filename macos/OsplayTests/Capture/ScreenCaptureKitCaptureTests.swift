@@ -37,6 +37,15 @@ struct ScreenCaptureKitCaptureTests {
         #expect(!configuration.preservesAspectRatio)
     }
 
+    @Test("A portrait display leaves the damaged right columns black")
+    func streamConfigurationWithRightInset() {
+        let configuration = ScreenCaptureKitCapture.streamConfiguration(
+            CaptureConfiguration(displayID: 7, width: 1080, height: 1920, frameRate: 165, showsCursor: true,
+                                 contentWidth: 890))
+        #expect(configuration.destinationRect == CGRect(x: 0, y: 0, width: 890, height: 1920))
+        #expect(configuration.backgroundColor == CGColor(gray: 0, alpha: 1))
+    }
+
     @Test(
         "Stream errors map to reasons the UI can explain",
         arguments: [

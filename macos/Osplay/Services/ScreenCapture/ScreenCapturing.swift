@@ -13,6 +13,8 @@ struct CaptureConfiguration: Hashable, Sendable {
     let showsCursor: Bool
     /// If set, scale the display into only these top rows and leave the remaining rows black.
     var contentHeight: Int? = nil
+    /// If set, scale the display into only these left columns.
+    var contentWidth: Int? = nil
 }
 
 /// A new screen image: an IOSurface-backed 420v buffer that goes to the encoder without copies.

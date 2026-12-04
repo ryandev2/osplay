@@ -44,7 +44,7 @@ struct HostDisplayPolicy: Sendable {
     /// The developer tools stream at the monitor's size; the app passes the user's setting.
     var streamSize: StreamSizePreset = .native
     /// Physical pixels reserved at the bottom of the third Windows monitor.
-    var rightDisplayBottomInset: Int = 0
+    var rightDisplayInset: Int = 0
 }
 
 /// Why a host session ended other than by an orderly close.
@@ -466,7 +466,7 @@ actor HostSession {
         let offered = monitors.prefix(granted).map(Self.capped)
         let policy = await policy()
         let virtualMonitors = Self.insetRightDisplay(
-            offered, by: viewerPlatform == .windows && monitors.count == 3 ? policy.rightDisplayBottomInset : 0)
+            offered, by: viewerPlatform == .windows && monitors.count == 3 ? policy.rightDisplayInset : 0)
         let lent: [LentDisplay]
         do {
             lent = try await displays.lend(
@@ -482,17 +482,17 @@ actor HostSession {
                 id: UInt8(index), for: monitor, quality: policy.quality, streamSize: policy.streamSize,
                 viewer: viewer)
             streams.append(stream)
-            // The viewer still receives a full-monitor frame. Fill its top with the shortened display.
-            let virtualHeight = display.monitor.heightPixels
-            let contentHeight: Int? =
-                virtualHeight < monitor.heightPixels
-                ? (stream.height * virtualHeight / monitor.heightPixels) & ~1
-                : nil
+            // The viewer still receives a full-monitor frame with the damaged edge black.
+            let contentHeight = Self.contentLength(stream.height, visible: display.monitor.heightPixels,
+                                                   full: monitor.heightPixels)
+            let contentWidth = Self.contentLength(stream.width, visible: display.monitor.widthPixels,
+                                                  full: monitor.widthPixels)
             mouseTargets[stream.streamID] = MouseInputTarget(
-                displayID: display.displayID, visibleHeight: contentHeight ?? stream.height, fullHeight: stream.height)
+                displayID: display.displayID, visibleHeight: contentHeight ?? stream.height, fullHeight: stream.height,
+                visibleWidth: contentWidth, fullWidth: contentWidth.map { _ in stream.width })
             dump?.prepare(stream)
             pipelines[stream.streamID] = makePipeline(
-                stream, displayID: display.displayID, contentHeight: contentHeight)
+                stream, displayID: display.displayID, contentHeight: contentHeight, contentWidth: contentWidth)
         }
         do {
             try core.configureStreams(streams)
@@ -512,13 +512,18 @@ actor HostSession {
         eventSink.yield(.streaming(lent))
     }
 
+    private static func contentLength(_ length: Int, visible: Int, full: Int) -> Int? {
+        visible < full ? max(2, (length * visible / full) & ~1) : nil
+    }
+
     private func makePipeline(
-        _ stream: StreamConfiguration, displayID: CGDirectDisplayID, contentHeight: Int?
+        _ stream: StreamConfiguration, displayID: CGDirectDisplayID, contentHeight: Int?, contentWidth: Int?
     ) -> StreamPipeline {
         let core = core
         let dump = dump
         return StreamPipeline(
             stream: stream, displayID: displayID, captures: captures, encoders: encoders, contentHeight: contentHeight,
+            contentWidth: contentWidth,
             sink: { unit in
                 // Fails only once the session is closing; the frame is then of no use.
                 try? core.push(unit)
@@ -580,23 +585,28 @@ actor HostSession {
             name: monitor.name)
     }
 
-    /// Windows offers monitors from left to right. Shorten its third virtual display only when
-    /// the result is still a valid display mode and fits the 4:2:0 capture's two-pixel alignment.
+    /// Reserve the third monitor's bottom in landscape and its right edge in portrait.
     private static func insetRightDisplay(_ monitors: [MonitorDescription], by inset: Int) -> [MonitorDescription] {
         guard monitors.count == 3, inset > 0 else { return monitors }
         let right = monitors[2]
-        let height = (right.heightPixels - inset) & ~1
-        guard Tunables.VirtualDisplay.pixelHeightRange.contains(height) else { return monitors }
-        let physicalHeight =
-            right.physicalHeightMillimeters == 0
-            ? 0
-            : max(
-                1, (right.physicalHeightMillimeters * height + right.heightPixels / 2) / right.heightPixels)
+        let portrait = right.heightPixels > right.widthPixels
+        let width = portrait ? (right.widthPixels - inset) & ~1 : right.widthPixels
+        let height = portrait ? right.heightPixels : (right.heightPixels - inset) & ~1
+        guard Tunables.VirtualDisplay.pixelWidthRange.contains(width),
+            Tunables.VirtualDisplay.pixelHeightRange.contains(height)
+        else { return monitors }
         let shortened = MonitorDescription(
-            id: right.id, widthPixels: right.widthPixels, heightPixels: height,
-            refreshMillihertz: right.refreshMillihertz, physicalWidthMillimeters: right.physicalWidthMillimeters,
-            physicalHeightMillimeters: physicalHeight, scalePercent: right.scalePercent, name: right.name)
+            id: right.id, widthPixels: width, heightPixels: height, refreshMillihertz: right.refreshMillihertz,
+            physicalWidthMillimeters: Self.physicalLength(right.physicalWidthMillimeters, visible: width,
+                                                          full: right.widthPixels),
+            physicalHeightMillimeters: Self.physicalLength(right.physicalHeightMillimeters, visible: height,
+                                                           full: right.heightPixels),
+            scalePercent: right.scalePercent, name: right.name)
         return [monitors[0], monitors[1], shortened]
+    }
+
+    private static func physicalLength(_ millimeters: Int, visible: Int, full: Int) -> Int {
+        millimeters == 0 ? 0 : max(1, (millimeters * visible + full / 2) / full)
     }
 
     /// Fit the offered monitor's full size into the chosen stream preset and the viewer's decoder

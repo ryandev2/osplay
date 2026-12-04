@@ -6,6 +6,8 @@ struct MouseInputTarget: Sendable {
     let displayID: CGDirectDisplayID
     let visibleHeight: Int
     let fullHeight: Int
+    var visibleWidth: Int? = nil
+    var fullWidth: Int? = nil
     var builtInLocation: CGPoint? = nil
 
     static func builtInDisplay() -> Self? {
@@ -23,7 +25,13 @@ struct MouseInputTarget: Sendable {
 
     func viewerPosition(of point: CGPoint, in bounds: CGRect) -> CGPoint? {
         guard bounds.contains(point), visibleHeight > 0, fullHeight >= visibleHeight else { return nil }
-        let x = (point.x - bounds.minX) / max(1, bounds.width - 1)
+        let x: CGFloat
+        if let visibleWidth, let fullWidth {
+            let frameX = min(CGFloat(visibleWidth - 1), (point.x - bounds.minX) * CGFloat(visibleWidth) / bounds.width)
+            x = frameX / CGFloat(max(1, fullWidth - 1))
+        } else {
+            x = (point.x - bounds.minX) / max(1, bounds.width - 1)
+        }
         let frameY = min(CGFloat(visibleHeight - 1), (point.y - bounds.minY) * CGFloat(visibleHeight) / bounds.height)
         let y = frameY / CGFloat(max(1, fullHeight - 1))
         let maximum = CGFloat(UInt16.max)
@@ -39,8 +47,16 @@ struct MouseInputTarget: Sendable {
         let range = CGFloat(UInt16.max)
         let frameY = CGFloat(y) / range * CGFloat(fullHeight - 1)
         guard frameY < CGFloat(visibleHeight) else { return nil }
+        let offsetX: CGFloat
+        if let visibleWidth, let fullWidth {
+            let frameX = CGFloat(x) / range * CGFloat(fullWidth - 1)
+            guard frameX < CGFloat(visibleWidth) else { return nil }
+            offsetX = min(bounds.width - 1, frameX / CGFloat(visibleWidth) * bounds.width)
+        } else {
+            offsetX = CGFloat(x) / range * (bounds.width - 1)
+        }
         return CGPoint(
-            x: bounds.minX + CGFloat(x) / range * (bounds.width - 1),
+            x: bounds.minX + offsetX,
             y: bounds.minY + min(bounds.height - 1, frameY / CGFloat(visibleHeight) * bounds.height))
     }
 }

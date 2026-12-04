@@ -68,8 +68,10 @@ final class ScreenCaptureKitCapture: NSObject, ScreenCapturing, @unchecked Senda
         stream.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
         // Keep desktop sRGB tones through the viewer's BT.709 video-range to sRGB conversion.
         stream.colorSpaceName = CGColorSpace.sRGB
-        if let contentHeight = configuration.contentHeight {
-            stream.destinationRect = CGRect(x: 0, y: 0, width: configuration.width, height: contentHeight)
+        if configuration.contentWidth != nil || configuration.contentHeight != nil {
+            stream.destinationRect = CGRect(
+                x: 0, y: 0, width: configuration.contentWidth ?? configuration.width,
+                height: configuration.contentHeight ?? configuration.height)
             stream.backgroundColor = Self.insetBackgroundColor
             // The stream and viewport may be rounded independently to even pixel dimensions.
             stream.preservesAspectRatio = false

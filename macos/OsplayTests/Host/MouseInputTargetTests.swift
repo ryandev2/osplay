@@ -31,6 +31,20 @@ struct MouseInputTargetTests {
         let target = MouseInputTarget(displayID: 1, visibleHeight: 1080, fullHeight: 1080)
         #expect(target.location(x: UInt16.max, y: UInt16.max, in: bounds) == CGPoint(x: 3779, y: -191))
     }
+
+    @Test("Portrait input skips the damaged right edge and keeps the full height")
+    func mapsPortraitInput() throws {
+        let bounds = CGRect(x: 1920, y: -1080, width: 890, height: 1920)
+        let target = MouseInputTarget(displayID: 1, visibleHeight: 1920, fullHeight: 1920,
+                                      visibleWidth: 890, fullWidth: 1080)
+        #expect(target.location(x: UInt16.max, y: 0, in: bounds) == nil)
+        #expect(target.location(x: 0, y: UInt16.max, in: bounds)?.y == bounds.maxY - 1)
+        let point = CGPoint(x: bounds.maxX - 1, y: 0)
+        let position = try #require(target.viewerPosition(of: point, in: bounds))
+        #expect(position.x < CGFloat(UInt16.max))
+        let mapped = try #require(target.location(x: UInt16(position.x), y: UInt16(position.y), in: bounds))
+        #expect(abs(mapped.x - point.x) < 1 && abs(mapped.y - point.y) < 1)
+    }
 }
 
 @MainActor

@@ -3765,41 +3765,41 @@
         }
       }
     },
-    "settings.rightDisplayBottomInset" : {
+    "settings.rightDisplayInset" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Right monitor bottom margin"
+            "value" : "Right monitor damaged edge"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sağ monitör alt boşluğu"
+            "value" : "Sağ monitörün hasarlı kenarı"
           }
         }
       }
     },
-    "settings.rightDisplayBottomInset.description" : {
+    "settings.rightDisplayInset.description" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Applies on the next connection with three Windows monitors. Set to 0 to use the whole screen."
+            "value" : "Reserves pixels at the bottom in landscape and at the right in portrait. Applies with three Windows monitors on the next connection."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Üç Windows monitörüyle bir sonraki bağlantıda uygulanır. Ekranın tamamı için 0 olarak ayarlayın."
+            "value" : "Yatay ekranda alt, dikey ekranda sağ kenarda piksel ayırır. Üç Windows monitörüyle bir sonraki bağlantıda uygulanır."
           }
         }
       }
     },
-    "settings.rightDisplayBottomInset.pixels %lld" : {
+    "settings.rightDisplayInset.pixels %lld" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {

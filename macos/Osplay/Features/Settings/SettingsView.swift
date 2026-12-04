@@ -127,13 +127,13 @@ private struct DisplaySettings: View {
     var body: some View {
         Form {
             Section {
-                Stepper(value: Bindable(viewModel.settings).rightDisplayBottomInset, in: 0...1000, step: 10) {
+                Stepper(value: Bindable(viewModel.settings).rightDisplayInset, in: 0...1000, step: 10) {
                     LabeledContent(
-                        "settings.rightDisplayBottomInset",
-                        value: "settings.rightDisplayBottomInset.pixels \(viewModel.settings.rightDisplayBottomInset)")
+                        "settings.rightDisplayInset",
+                        value: "settings.rightDisplayInset.pixels \(viewModel.settings.rightDisplayInset)")
                 }
             } footer: {
-                Text("settings.rightDisplayBottomInset.description")
+                Text("settings.rightDisplayInset.description")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(Theme.Colors.secondary)
             }

@@ -33,14 +33,14 @@ struct HostSessionTests {
 
         func session(
             permissions: FakePermissions = FakePermissions(), streamSize: StreamSizePreset = .native,
-            rightDisplayBottomInset: Int = 0
+            rightDisplayInset: Int = 0
         ) -> HostSession {
             HostSession(
                 core: core,
                 policy: {
                     HostDisplayPolicy(
                         peerID: Data("peer".utf8), streamSize: streamSize,
-                        rightDisplayBottomInset: rightDisplayBottomInset)
+                        rightDisplayInset: rightDisplayInset)
                 },
                 displays: lender, budget: budget,
                 captures: captures, encoders: encoders,
@@ -121,7 +121,7 @@ struct HostSessionTests {
         arguments: [StreamSizePreset.native, .hd720])
     func insetsTheRightWindowsDisplay(streamSize: StreamSizePreset) async throws {
         let harness = Harness()
-        let session = harness.session(streamSize: streamSize, rightDisplayBottomInset: 190)
+        let session = harness.session(streamSize: streamSize, rightDisplayInset: 190)
         let run = Task { await session.run() }
 
         harness.core.emit(.peer(PeerInfo(platform: .windows, protocolMinor: 3, deviceName: "PC")))
@@ -140,12 +140,39 @@ struct HostSessionTests {
         _ = await run.value
     }
 
+    @Test("The third Windows monitor reserves its right edge in portrait",
+          arguments: [StreamSizePreset.native, .hd720])
+    func insetsTheRightEdgeInPortrait(streamSize: StreamSizePreset) async throws {
+        let harness = Harness()
+        let session = harness.session(streamSize: streamSize, rightDisplayInset: 190)
+        let run = Task { await session.run() }
+        defer { harness.core.close() }
+        let portrait = MonitorDescription(
+            id: 9, widthPixels: 1080, heightPixels: 1920, refreshMillihertz: 165_000,
+            physicalWidthMillimeters: 296, physicalHeightMillimeters: 527, scalePercent: 100, name: "Portrait")
+        harness.core.emit(.peer(PeerInfo(platform: .windows, protocolMinor: 6, deviceName: "PC")))
+        harness.core.emit(.viewerMonitors(monitors + [portrait]))
+        try await eventually { harness.captures.captures.count == 3 }
+
+        let streams = try #require(harness.core.configuredStreams.first)
+        let expectedWidth = streamSize == .native ? 1080 : 720
+        let expectedHeight = streamSize == .native ? 1920 : 1280
+        #expect(harness.lender.lentMonitors.first?.map(\.widthPixels) == [2560, 1920, 890])
+        #expect(harness.lender.lentMonitors.first?.last?.heightPixels == 1920)
+        #expect(streams[2].width == expectedWidth && streams[2].height == expectedHeight)
+        #expect(harness.captures.captures.map(\.configuration.contentWidth)
+                == [nil, nil, streamSize == .native ? 890 : 592])
+        #expect(harness.captures.captures.allSatisfy { $0.configuration.contentHeight == nil })
+        await session.stop()
+        _ = await run.value
+    }
+
     @Test(
         "The inset is inactive for other platforms, two monitors or a zero setting",
         arguments: [(.macOS, 3, 190), (.windows, 2, 190), (.windows, 3, 0)] as [(PeerPlatform, Int, Int)])
     func keepsOtherDisplaysFullHeight(platform: PeerPlatform, count: Int, inset: Int) async throws {
         let harness = Harness()
-        let session = harness.session(rightDisplayBottomInset: inset)
+        let session = harness.session(rightDisplayInset: inset)
         let run = Task { await session.run() }
         let offered = Array((monitors + [thirdMonitor]).prefix(count))
 

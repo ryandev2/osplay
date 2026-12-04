@@ -14,9 +14,9 @@ final class AppSettings {
         didSet { defaults.set(streamSize.rawValue, forKey: Key.streamSize) }
     }
 
-    /// Physical pixels reserved at the bottom of the third Windows monitor.
-    var rightDisplayBottomInset: Int {
-        didSet { defaults.set(rightDisplayBottomInset, forKey: Key.rightDisplayBottomInset) }
+    /// Physical pixels reserved along the damaged edge of the third Windows monitor.
+    var rightDisplayInset: Int {
+        didSet { defaults.set(rightDisplayInset, forKey: Key.rightDisplayInset) }
     }
 
     /// Reopens sharing when this app starts, using the usual permission and hotspot checks.
@@ -96,7 +96,7 @@ final class AppSettings {
         qualityPreset = defaults.string(forKey: Key.qualityPreset).flatMap(QualityPreset.init) ?? .high
         extendsAtLaunch = defaults.bool(forKey: Key.extendsAtLaunch)
         streamSize = defaults.string(forKey: Key.streamSize).flatMap(StreamSizePreset.init) ?? .native
-        rightDisplayBottomInset = min(1000, max(0, defaults.object(forKey: Key.rightDisplayBottomInset) as? Int ?? 190))
+        rightDisplayInset = min(1000, max(0, defaults.object(forKey: Key.rightDisplayInset) as? Int ?? 190))
         viewerHotkey = Self.load(Hotkey.self, from: defaults, forKey: Key.viewerHotkey) ?? Tunables.Viewer.toggleHotkey
         swapHotkey = Self.load(Hotkey.self, from: defaults, forKey: Key.swapHotkey) ?? Tunables.Viewer.swapHotkey
         statsHotkey = Self.load(Hotkey.self, from: defaults, forKey: Key.statsHotkey) ?? Tunables.Viewer.statsHotkey
@@ -166,7 +166,7 @@ final class AppSettings {
         static let qualityPreset = "qualityPreset"
         static let extendsAtLaunch = "extendsAtLaunch"
         static let streamSize = "streamSize"
-        static let rightDisplayBottomInset = "rightDisplayBottomInset"
+        static let rightDisplayInset = "rightDisplayBottomInset"
         static let viewerHotkey = "viewerHotkey"
         static let swapHotkey = "swapHotkey"
         static let statsHotkey = "statsHotkey"
