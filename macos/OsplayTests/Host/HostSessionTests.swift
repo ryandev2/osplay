@@ -27,8 +27,8 @@ struct HostSessionTests {
         let audio = FakeAudioCaptures()
         let budget = DisplayBudget()
 
-        init(usesLocalMouseCursor: Bool = false) {
-            core = FakeHostCore(usesLocalMouseCursor: usesLocalMouseCursor)
+        init(usesLocalMouseCursor: Bool = false, usesMouseCursorShapes: Bool = false) {
+            core = FakeHostCore(usesLocalMouseCursor: usesLocalMouseCursor, usesMouseCursorShapes: usesMouseCursorShapes)
         }
 
         func session(
@@ -46,6 +46,22 @@ struct HostSessionTests {
                 captures: captures, encoders: encoders,
                 permissions: permissions, audioCaptures: audio)
         }
+    }
+
+    @Test("Cursor publishing recovers after a transient state change while sending")
+    func retriesCursorPublishing() async throws {
+        let harness = Harness(usesLocalMouseCursor: true, usesMouseCursorShapes: true)
+        let session = harness.session()
+        let run = Task { await session.run() }
+        defer { harness.core.close() }
+        harness.core.emit(.viewerMonitors(monitors))
+        try await eventually {
+            harness.captures.captures.count == 2 && harness.captures.captures.allSatisfy(\.isRunning)
+        }
+        harness.core.emit(.mouseControlChanged(true))
+        try await eventually { harness.core.cursorPositionsPublished > 0 }
+        await session.stop()
+        _ = await run.value
     }
 
     private let playsAudio = SessionCapabilities(

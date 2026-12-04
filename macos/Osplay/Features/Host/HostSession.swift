@@ -380,19 +380,17 @@ actor HostSession {
             resendShape || localPoint != lastPublishedLocalPoint
             || (localPoint != nil && now - lastPositionSend >= 120_000)
         guard sendPosition else { return true }
-        if imageChanged {
-            cursorShapeID &+= 1
-            if cursorShapeID == 0 { cursorShapeID = 1 }
-        }
+        let nextShapeID = imageChanged ? max(1, cursorShapeID &+ 1) : cursorShapeID
         let metadataOnly = followsHost ? -1 : 0
         do throws(CoreError) {
-            if resendShape, let image { try core.push(image.shape(streamID: streamID, id: cursorShapeID)) }
+            if resendShape, let image { try core.push(image.shape(streamID: streamID, id: nextShapeID)) }
             try core.push(
                 CursorPosition(
-                    streamID: streamID, isVisible: image != nil, shapeID: cursorShapeID,
+                    streamID: streamID, isVisible: image != nil, shapeID: nextShapeID,
                     x: Int32(localPoint.map(\.x) ?? CGFloat(metadataOnly)),
                     y: Int32(localPoint.map(\.y) ?? CGFloat(metadataOnly)), captureTimeMicroseconds: now))
             if resendShape {
+                cursorShapeID = nextShapeID
                 lastCursorImage = image
                 lastCursorSend = now
                 lastCursorStream = streamID
@@ -402,7 +400,9 @@ actor HostSession {
             lastPublishedLocalPoint = localPoint
             lastPositionSend = now
         } catch {
-            return false
+            // Mouse ownership or the stream can change while this update is in flight.
+            // Try again on the next tick as long as the cursor task still owns the grant.
+            return true
         }
         return true
     }

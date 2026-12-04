@@ -67,7 +67,12 @@ struct MouseInputTarget: Sendable {
 final class RemoteMouseInput {
     static let eventTag: Int64 = 0x4F53_504D
     private static let middleButton = UInt8(CGMouseButton.center.rawValue)
-    private let source = CGEventSource(stateID: .privateState)
+    private let source: CGEventSource? = {
+        let source = CGEventSource(stateID: .privateState)
+        // A forwarded Windows event must not suppress the Mac's physical trackpad.
+        source?.localEventsSuppressionInterval = 0
+        return source
+    }()
     private var held: [UInt8: Int64] = [:]
     private var clicks: (button: UInt8, point: CGPoint, time: TimeInterval, count: Int64)?
     private var lastPoint: CGPoint?

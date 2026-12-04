@@ -718,7 +718,7 @@ final class ConnectionViewModel {
                 if let id { windowPlacement.displayWillBeRemoved(id) } else { windowPlacement.stop() }
             }), budget: displayBudget,
             captures: dependencies.captures, encoders: dependencies.encoders, permissions: dependencies.permissions,
-            audioCaptures: dependencies.audioCaptures, nativeCursorLocation: { cursorRouter.latestNativeLocation })
+            audioCaptures: dependencies.audioCaptures, nativeCursorLocation: { cursorRouter.nativeLocation() })
         let connection = HostConnection(
             session: session, peer: peer, usbDeviceID: usbDeviceID, accessoryID: accessoryID,
             windowPlacement: windowPlacement)

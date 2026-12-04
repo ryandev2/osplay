@@ -13,11 +13,16 @@ struct SystemCursorImage: Sendable, Equatable {
     @MainActor
     static func sample(in displayBounds: [CGRect]) -> SystemCursorImage? {
         guard let point = CGEvent(source: nil)?.location,
-            displayBounds.contains(where: { $0.contains(point) }),
-            let cursor = NSCursor.currentSystem,
-            let image = cursor.image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            displayBounds.contains(where: { $0.contains(point) })
         else { return nil }
 
+        return render(NSCursor.currentSystem) ?? render(.arrow)
+    }
+
+    @MainActor
+    private static func render(_ cursor: NSCursor?) -> SystemCursorImage? {
+        guard let cursor, let image = cursor.image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        else { return nil }
         let size = cursor.image.size
         guard size.width > 0, size.height > 0 else { return nil }
         return Self(image: image, hotspot: cursor.hotSpot, logicalSize: size)

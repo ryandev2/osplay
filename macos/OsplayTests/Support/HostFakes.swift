@@ -15,6 +15,8 @@ final class FakeHostCore: HostCoreSession, @unchecked Sendable {
     private var pushed: [AccessUnit] = []
     private var closed = false
     private var pairingAnswers: [Bool] = []
+    private var cursorPositionAttempts = 0
+    private var publishedCursorPositions = 0
     var configureError: CoreError?
 
     var answers: [Bool] { lock.withLock { pairingAnswers } }
@@ -28,8 +30,9 @@ final class FakeHostCore: HostCoreSession, @unchecked Sendable {
     func requestRoleSwap() throws(CoreError) { lock.withLock { swapRequests += 1 } }
     func answerRoleSwap(_ answer: RoleSwapAnswer) throws(CoreError) { lock.withLock { swapAnswers.append(answer) } }
 
-    init(usesLocalMouseCursor: Bool = false) {
+    init(usesLocalMouseCursor: Bool = false, usesMouseCursorShapes: Bool = false) {
         self.usesLocalMouseCursor = usesLocalMouseCursor
+        self.usesMouseCursorShapes = usesMouseCursorShapes
         (events, continuation) = AsyncStream.makeStream(of: SessionEvent.self)
     }
 
@@ -38,10 +41,19 @@ final class FakeHostCore: HostCoreSession, @unchecked Sendable {
     func setMouseControl(_ enabled: Bool, allowsBuiltInDisplay: Bool) throws(CoreError) {}
     let usesLocalMouseCursor: Bool
     var supportsBuiltInMouseTarget: Bool { false }
-    var usesMouseCursorShapes: Bool { false }
+    let usesMouseCursorShapes: Bool
     var usesMouseCursorPosition: Bool { false }
     func push(_ shape: CursorShape) throws(CoreError) {}
-    func push(_ position: CursorPosition) throws(CoreError) {}
+    var cursorPositionsPublished: Int { lock.withLock { publishedCursorPositions } }
+    func push(_ position: CursorPosition) throws(CoreError) {
+        let accepted = lock.withLock {
+            cursorPositionAttempts += 1
+            guard cursorPositionAttempts > 1 else { return false }
+            publishedCursorPositions += 1
+            return true
+        }
+        guard accepted else { throw .invalidState }
+    }
     func setMouseTargetVisibleBottom(streamID: UInt8, y: UInt16) throws(CoreError) {}
     func leaveBuiltInMouseTarget() throws(CoreError) {}
 

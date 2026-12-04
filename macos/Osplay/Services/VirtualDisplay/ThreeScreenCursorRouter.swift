@@ -15,7 +15,11 @@ final class ThreeScreenCursorRouter {
     private var globalMonitor: Any?
     private var previousLocation: CGPoint?
     private var ignoreEventsThrough: CGEventTimestamp = 0
-    private(set) var latestNativeLocation: NativeCursorLocation?
+    private var latestNativeLocation: NativeCursorLocation?
+    private var hardwareMotionCounts: [UInt32] = []
+    private static let hardwareMotion: [CGEventType] = [
+        .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+    ]
     private static let motion: NSEvent.EventTypeMask = [
         .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
         .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel,
@@ -30,6 +34,7 @@ final class ThreeScreenCursorRouter {
             displayIDs = displays
             previousLocation = CGEvent(source: nil)?.location
             ignoreEventsThrough = 0
+            hardwareMotionCounts = Self.hardwareMotion.map { Self.hardwareCount($0) }
         }
         // The global monitor does not receive events delivered to Osplay's own windows.
         if globalMonitor == nil {
@@ -53,7 +58,31 @@ final class ThreeScreenCursorRouter {
         displayIDs = []
         previousLocation = nil
         latestNativeLocation = nil
+        hardwareMotionCounts = []
         ignoreEventsThrough = 0
+    }
+
+    /// System overlays can receive hardware motion without delivering it to the AppKit monitors.
+    func nativeLocation() -> NativeCursorLocation? {
+        guard !displayIDs.isEmpty else { return nil }
+        let current = Self.hardwareMotion.map { Self.hardwareCount($0) }
+        let changed = Self.hardwareMotion.indices.filter { hardwareMotionCounts[$0] != current[$0] }
+        hardwareMotionCounts = current
+        let age = changed.map {
+            CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: Self.hardwareMotion[$0])
+        }.min()
+        if let age, age >= 0, age < 1, let point = CGEvent(source: nil)?.location {
+            let now = CoreClock.microseconds
+            let time = now - min(now, UInt64(age * 1_000_000))
+            if latestNativeLocation.map({ $0.time < time }) ?? true {
+                latestNativeLocation = NativeCursorLocation(point: point, time: time)
+            }
+        }
+        return latestNativeLocation
+    }
+
+    private static func hardwareCount(_ type: CGEventType) -> UInt32 {
+        CGEventSource.counterForEventType(.hidSystemState, eventType: type)
     }
 
     private func route(_ event: NSEvent) {
