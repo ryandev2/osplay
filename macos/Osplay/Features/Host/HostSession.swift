@@ -80,7 +80,7 @@ actor HostSession {
         case statistics(SessionStatistics)
         case mouseControlRequested(Bool, supportsBuiltInDisplay: Bool)
         case mouseControlChanged(Bool)
-        case mouseBuiltInExited
+        case mouseBuiltInExited(preservesButtons: Bool)
         case mouseInput(ViewerMouseEvent, MouseInputTarget)
         /// The other computer asks to reverse the roles; answer with `answerRoleSwap`.
         case roleSwapRequested(peerPublicKey: [UInt8])
@@ -103,6 +103,7 @@ actor HostSession {
     private var audioCapture: (any SystemAudioCapturing)?
     private var viewerPlaysAudio = false
     private var viewerPlatform: PeerPlatform?
+    private var viewerProtocolMinor: UInt8 = 0
     private let policy: @Sendable () async -> HostDisplayPolicy
     private let budget: DisplayBudget
     private let dump: StreamDump?
@@ -204,6 +205,7 @@ actor HostSession {
                     refuseBusy()
                 } else {
                     viewerPlatform = peer.platform
+                    viewerProtocolMinor = peer.protocolMinor
                     eventSink.yield(.peer(peer))
                 }
             case .pairingCode(let code, let key):
@@ -369,7 +371,7 @@ actor HostSession {
             // End the relative handoff before telling the viewer where the Mac cursor is now.
             guard (try? core.leaveBuiltInMouseTarget()) != nil else { return true }
             builtInMouseTarget?.builtInLocation = nil
-            eventSink.yield(.mouseBuiltInExited)
+            publishBuiltInExit()
         }
 
         let now = CoreClock.microseconds
@@ -430,7 +432,7 @@ actor HostSession {
                 builtInMouseTarget = target
                 do throws(CoreError) {
                     try core.leaveBuiltInMouseTarget()
-                    eventSink.yield(.mouseBuiltInExited)
+                    publishBuiltInExit()
                 } catch {
                     try? setMouseControl(false)
                     eventSink.yield(.mouseControlChanged(false))
@@ -444,6 +446,11 @@ actor HostSession {
         guard target.builtInLocation != nil else { return }
         builtInMouseTarget = target
         eventSink.yield(.mouseInput(mouse, target))
+    }
+
+    private func publishBuiltInExit() {
+        eventSink.yield(.mouseBuiltInExited(
+            preservesButtons: viewerProtocolMinor >= Advertisement.mouseDragHandoffProtocolMinor))
     }
 
     /// Frames captured so far per stream, for diagnostics.

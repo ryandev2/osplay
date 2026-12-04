@@ -12,8 +12,8 @@ inline constexpr std::uint8_t kVersion = 1;
 // 1.1 added role swap; 1.2 added the iPadOS and Android platforms and the "pm" TXT key; 1.3 added
 // audio (the "plays audio" capability, AudioConfig, AudioStop and AudioPacket); 1.4 added mouse
 // forwarding; 1.5 added negotiated local cursors and an optional built-in mouse target;
-// 1.6 added cursor position synchronization for local-cursor mouse grants.
-inline constexpr std::uint8_t kMinorVersion = 6;
+// 1.6 added cursor position synchronization; 1.7 preserves drags when leaving the built-in panel.
+inline constexpr std::uint8_t kMinorVersion = 7;
 
 inline constexpr std::size_t kMaxControlMessageSize = 4096;
 inline constexpr std::size_t kControlHeaderSize = 4; // magic, version, type

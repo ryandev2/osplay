@@ -30,7 +30,8 @@ typedef struct osplay_version {
 /* Wire protocol constants (docs/PROTOCOL.md). */
 #define OSPLAY_PROTOCOL_VERSION 1
 /* 1.2: tablets; 1.3: audio; 1.4: mouse forwarding; 1.5: scoped mouse extensions. */
-#define OSPLAY_PROTOCOL_MINOR 6
+#define OSPLAY_PROTOCOL_MINOR 7
+#define OSPLAY_MOUSE_DRAG_HANDOFF_PROTOCOL_MINOR 7
 #define OSPLAY_MAX_CONTROL_MESSAGE_SIZE 4096
 #define OSPLAY_MAX_MEDIA_PLAINTEXT_SIZE 1184
 

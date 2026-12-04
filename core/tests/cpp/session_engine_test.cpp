@@ -1272,6 +1272,9 @@ TEST(SessionEngine, BuiltinMouseTargetRequiresScopeAndEnterThenDropsInFlightEven
     EXPECT_EQ(sim.host.observer.mouse_events.back().x, delta.x);
 
     ASSERT_TRUE(sim.viewer.engine.push_mouse_event(delta, sim.network.now).has_value());
+    const protocol::MouseEvent builtin_up{
+        .stream_id = protocol::kBuiltinMouseTarget, .kind = MouseEventKind::ButtonUp};
+    ASSERT_TRUE(sim.viewer.engine.push_mouse_event(builtin_up, sim.network.now).has_value());
     ASSERT_TRUE(sim.host.engine.leave_builtin_mouse_target(sim.network.now).has_value());
     sim.run_for(milliseconds(50));
     EXPECT_EQ(sim.host.observer.mouse_events.size(), 2U);
@@ -1279,8 +1282,13 @@ TEST(SessionEngine, BuiltinMouseTargetRequiresScopeAndEnterThenDropsInFlightEven
     EXPECT_TRUE(sim.viewer.transport.mouse_builtin_allowed);
     EXPECT_FALSE(sim.viewer.engine.push_mouse_event(delta, sim.network.now).has_value());
     ASSERT_TRUE(sim.viewer.engine.push_mouse_event(move, sim.network.now).has_value());
+    auto shared_up = move;
+    shared_up.kind = MouseEventKind::ButtonUp;
+    ASSERT_TRUE(sim.viewer.engine.push_mouse_event(shared_up, sim.network.now).has_value());
     sim.run_for(milliseconds(50));
-    EXPECT_EQ(sim.host.observer.mouse_events.size(), 3U);
+    ASSERT_EQ(sim.host.observer.mouse_events.size(), 4U);
+    EXPECT_EQ(sim.host.observer.mouse_events.back().kind, MouseEventKind::ButtonUp);
+    EXPECT_EQ(sim.host.observer.mouse_events.back().stream_id, move.stream_id);
 
     ASSERT_TRUE(sim.viewer.engine.push_mouse_event(enter, sim.network.now).has_value());
     sim.run_for(milliseconds(50));

@@ -65,7 +65,7 @@ public:
     void set_mouse_control(bool enabled, bool local_cursor = false, bool builtin_target = false,
                            const MouseBottoms& bottom = {}, bool remote_cursor_shapes = false,
                            bool remote_cursor_position = false);
-    void leave_builtin_from_mac();
+    void leave_builtin_from_mac(bool preserve_buttons);
     void set_remote_cursor_shape(const osplay_cursor_shape& shape);
     void set_remote_cursor_position(const osplay_cursor_position& position);
 
@@ -81,7 +81,7 @@ private:
     HWND window_for_stream(std::uint8_t stream_id) const;
     [[nodiscard]] std::array<HWND, OSPLAY_MAX_STREAMS> windows_left_to_right() const;
     [[nodiscard]] bool enter_builtin(const osplay_mouse_event& position);
-    void leave_builtin(bool return_to_middle);
+    void leave_builtin(bool return_to_middle, bool preserve_buttons = false);
     void builtin_capture_lost();
     void raw_mouse_motion(HRAWINPUT input);
     void queue_motion(osplay_mouse_event event);
@@ -143,6 +143,7 @@ private:
     HWND builtin_window_ = nullptr;
     std::optional<RECT> builtin_clip_;
     unsigned pressed_ = 0;
+    unsigned released_in_builtin_ = 0;
     int wheel_x_ = 0;
     int wheel_y_ = 0;
     std::thread thread_;

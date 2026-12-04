@@ -231,9 +231,9 @@ void PresentationThread::set_mouse_control(bool enabled, bool local_cursor, bool
     }
 }
 
-void PresentationThread::leave_builtin_from_mac() {
+void PresentationThread::leave_builtin_from_mac(bool preserve_buttons) {
     if (control_window_ != nullptr) {
-        PostMessageW(control_window_, kBuiltinExitMessage, 0, 0);
+        PostMessageW(control_window_, kBuiltinExitMessage, preserve_buttons ? 1 : 0, 0);
     }
 }
 
@@ -493,6 +493,7 @@ bool PresentationThread::enter_builtin(const osplay_mouse_event& position) {
         return false;
     }
     flush_motion();
+    released_in_builtin_ = 0;
     const auto index = static_cast<std::uint32_t>(found - windows.begin());
     const auto count = static_cast<std::uint32_t>(end - windows.begin());
     auto entry = position;
@@ -512,8 +513,9 @@ bool PresentationThread::enter_builtin(const osplay_mouse_event& position) {
     return true;
 }
 
-void PresentationThread::leave_builtin(bool return_to_middle) {
-    if (std::exchange(builtin_window_, nullptr) == nullptr) {
+void PresentationThread::leave_builtin(bool return_to_middle, bool preserve_buttons) {
+    const HWND source = std::exchange(builtin_window_, nullptr);
+    if (source == nullptr) {
         return;
     }
     pending_move_.reset();
@@ -526,10 +528,18 @@ void PresentationThread::leave_builtin(bool return_to_middle) {
             ClipCursor(nullptr);
         }
     }
-    pressed_ = 0; // the Mac releases held buttons when it returns from the built-in panel
-    if (viewer_windows_.contains(GetCapture())) {
+    const unsigned releases = std::exchange(released_in_builtin_, 0);
+    if (!preserve_buttons) {
+        pressed_ = 0; // older Macs release held buttons at this point
+    }
+    if (pressed_ == 0 && viewer_windows_.contains(GetCapture())) {
         ReleaseCapture();
     }
+    if (pressed_ != 0 && (GetCapture() != source || GetForegroundWindow() != source)) {
+        builtin_capture_lost();
+        return;
+    }
+    pointer_.reset();
     if (return_to_middle) {
         const auto windows = windows_left_to_right();
         const auto count = std::find(windows.begin(), windows.end(), nullptr) - windows.begin();
@@ -543,9 +553,27 @@ void PresentationThread::leave_builtin(bool return_to_middle) {
                 const auto bottom = visible_bottom_[stream->second].load();
                 const auto y = static_cast<LONG>(static_cast<std::int64_t>(height - 1) * bottom /
                                                  kFullViewerHeight);
-                SetCursorPos(frame.left + (frame.right - frame.left) / 2,
-                             frame.top + std::max(0L, y - 3));
-                pointer_ = pointer_event();
+                if (SetCursorPos(frame.left + (frame.right - frame.left) / 2,
+                                 frame.top + std::max(0L, y - 3))) {
+                    pointer_ = pointer_event();
+                }
+            }
+        }
+    }
+    if (preserve_buttons && (pressed_ != 0 || releases != 0)) {
+        if (!pointer_) {
+            builtin_capture_lost();
+            return;
+        }
+        emit_mouse(*pointer_);
+        auto release = *pointer_;
+        release.kind = OSPLAY_MOUSE_BUTTON_UP;
+        // A release sent just before the exit can arrive after the host changed targets.
+        // Reconcile released buttons on the shared display; duplicate releases are harmless.
+        for (std::uint8_t button = 0; button < kMouseButtonCount; ++button) {
+            if ((releases & ~pressed_ & (1U << button)) != 0) {
+                release.button = button;
+                emit_mouse(release);
             }
         }
     }
@@ -667,7 +695,8 @@ bool PresentationThread::handle_mouse(HWND window, UINT message, WPARAM wparam, 
         message == WM_MOUSELEAVE) {
         if (builtin_window_ == window && message != WM_MOUSELEAVE) {
             builtin_capture_lost();
-        } else if (pressed_ != 0 && builtin_window_ == nullptr) {
+        } else if (pressed_ != 0 && builtin_window_ == nullptr &&
+                   (message != WM_MOUSELEAVE || !viewer_windows_.contains(GetCapture()))) {
             release_mouse();
         }
         return false;
@@ -743,6 +772,9 @@ bool PresentationThread::handle_mouse(HWND window, UINT message, WPARAM wparam, 
         }
         event->kind = OSPLAY_MOUSE_BUTTON_DOWN;
     } else {
+        if (builtin) {
+            released_in_builtin_ |= 1U << *button;
+        }
         pressed_ &= ~(1U << *button);
         event->kind = OSPLAY_MOUSE_BUTTON_UP;
     }
@@ -845,7 +877,7 @@ LRESULT CALLBACK PresentationThread::window_procedure(HWND window, UINT message,
         return 0;
     case kBuiltinExitMessage:
         if (self != nullptr) {
-            self->leave_builtin(true);
+            self->leave_builtin(true, wparam != 0 && self->mouse_enabled_.load());
         }
         return 0;
     case WM_TIMER:

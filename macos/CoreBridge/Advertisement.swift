@@ -15,6 +15,7 @@ public struct Advertisement: Sendable, Equatable {
     public static let serviceTypeName: String = OSPLAY_SERVICE_TYPE
     public static let protocolVersion = UInt32(OSPLAY_PROTOCOL_VERSION)
     public static let protocolMinor = UInt8(OSPLAY_PROTOCOL_MINOR)
+    public static let mouseDragHandoffProtocolMinor = UInt8(OSPLAY_MOUSE_DRAG_HANDOFF_PROTOCOL_MINOR)
 
     public let protocolVersion: UInt32
     /// 0 for Osplay 0.1, which sends no minor version and refuses iPads and Android tablets.

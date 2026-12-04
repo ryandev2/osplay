@@ -926,8 +926,8 @@ final class ConnectionViewModel {
             receiveMouseRequest(enabled, supportsBuiltInDisplay: supportsBuiltInDisplay, from: connection)
         case .mouseControlChanged(let enabled):
             if !enabled { clearMouseControl(connection.id) }
-        case .mouseBuiltInExited:
-            if mouseControlViewer?.id == connection.id { remoteMouse.releaseAll() }
+        case .mouseBuiltInExited(let preservesButtons):
+            if !preservesButtons, mouseControlViewer?.id == connection.id { remoteMouse.releaseAll() }
         case .mouseInput(let mouse, let target):
             guard mouseControlViewer?.id == connection.id else { return }
             if canAcceptWindowsMouse, remoteMouse.hasPermission {

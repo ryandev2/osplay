@@ -1,6 +1,6 @@
 # Osplay wire protocol
 
-Version 1.6. This document is authoritative: `core/src/protocol/` implements it, and
+Version 1.7. This document is authoritative: `core/src/protocol/` implements it, and
 `protocol/tools/generate_fixtures.py` independently encodes the binary fixtures in
 `protocol/fixtures/` from it. Both implementations must agree byte for byte.
 
@@ -358,9 +358,15 @@ viewer captures input only while its Osplay window is active.
 |-------|------|--------|
 | request_id | u32 | The current granted request ID |
 
-The host ends the active built-in handoff and releases held buttons. Relative events in flight
-are ignored. The viewer restores ordinary absolute cursor routing on the shared displays.
-The scoped grant stays in effect, so the viewer may enter the built-in target again.
+The host ends the active built-in handoff. Relative events in flight are ignored. The viewer
+restores ordinary absolute cursor routing on the shared displays. The scoped grant stays in effect,
+so the viewer may enter the built-in target again.
+
+When both peers advertise protocol minor 7 or higher, a normal exit preserves held buttons.
+The viewer keeps capture for a continuing drag, sends a move on the shared display, and repeats
+any button releases that might still have been in flight on the built-in target. Focus loss,
+capture loss, or grant revocation still ends the drag. With an earlier peer, both sides clear their
+held buttons at the exit. The message's wire format is unchanged.
 
 ### 0x1B MouseTargetVisibleBottom
 

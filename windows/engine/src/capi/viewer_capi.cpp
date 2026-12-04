@@ -171,6 +171,7 @@ struct osplay_engine_viewer final : private osplay::engine::ViewerObserver,
     std::atomic<bool> muted{false};           ///< the live mute: read, then silence
     std::atomic<bool> streaming{false};       ///< follows the core state, including pause/resume
     std::atomic<bool> mouse_requested{false}; ///< this PC explicitly opted into pointer forwarding
+    std::uint8_t peer_protocol_minor = 0;    ///< written and read on the core's callback thread
 
     /// Guards `active`: the UI thread reaches the orchestrator only while it exists.
     std::mutex active_mutex;
@@ -323,6 +324,7 @@ osplay_session_callbacks core_callbacks(osplay_engine_viewer* viewer) {
     };
     callbacks.on_peer = [](void* context, const osplay_peer_info* peer) {
         auto* self = viewer_of(context);
+        self->peer_protocol_minor = peer->protocol_minor;
         self->trust.introduced(peer->device_name);
         if (self->callbacks.on_peer != nullptr) {
             self->callbacks.on_peer(self->callbacks.context, peer->platform, peer->device_name);
@@ -395,7 +397,9 @@ osplay_session_callbacks core_callbacks(osplay_engine_viewer* viewer) {
         viewer_of(context)->mouse_control_changed(enabled);
     };
     callbacks.on_mouse_builtin_exit = [](void* context) {
-        viewer_of(context)->presentation->leave_builtin_from_mac();
+        auto* self = viewer_of(context);
+        self->presentation->leave_builtin_from_mac(
+            self->peer_protocol_minor >= OSPLAY_MOUSE_DRAG_HANDOFF_PROTOCOL_MINOR);
     };
     callbacks.on_role_swap_request = [](void* context, const uint8_t* key) {
         auto* self = viewer_of(context);
