@@ -53,6 +53,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     private bool _selectedModeAfterLaunch;
     private bool _autoMousePending;
     private bool _autoMouseRequested;
+    private int _mouseChoiceVersion;
     private CancellationTokenSource? _autoConnectTimeout;
     private GlobalHotkey? _swapHotkey;
     private GlobalHotkey? _statsHotkey;
@@ -447,6 +448,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanUseWindowsMouse))]
     private async Task ToggleMouseControlAsync()
     {
+        _mouseChoiceVersion++;
         _autoMousePending = false;
         _autoMouseRequested = false;
         if (CanUseWindowsMouse && _viewer is not null)
@@ -885,6 +887,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
                 {
                     if (ReferenceEquals(viewer, _viewer))
                     {
+                        _mouseChoiceVersion++;
                         _autoMousePending = false;
                     }
                     _ = viewer.CancelMouseControlAsync();
@@ -903,7 +906,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
             {
                 if (ReferenceEquals(viewer, _viewer))
                 {
-                    _ = viewer.CancelMouseControlAsync();
+                    _ = RecoverMouseAfterCaptureLossAsync(viewer);
                 }
             };
             viewer.MouseControlChanged += (state, result) =>
@@ -957,6 +960,20 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
                 _ = viewer.ToggleMouseControlAsync();
             }
         }
+    }
+
+    private async Task RecoverMouseAfterCaptureLossAsync(EngineViewer viewer)
+    {
+        int choiceVersion = _mouseChoiceVersion;
+        // End relative capture and release held buttons on the Mac before asking for a fresh grant.
+        await viewer.CancelMouseControlAsync().ConfigureAwait(true);
+        if (choiceVersion != _mouseChoiceVersion || _endedByUser || !CanUseWindowsMouse ||
+            MouseControl != ViewerMouseState.Off || !ReferenceEquals(viewer, _viewer))
+        {
+            return;
+        }
+        _autoMousePending = true;
+        TryRequestAutomaticMouse(viewer);
     }
 
     private void OnStatistics(IReadOnlyList<StreamFigures> figures, AudioFigures? audio)
