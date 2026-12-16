@@ -649,6 +649,21 @@ TEST(SessionEngine, ByeClosesThePeerCleanly) {
     EXPECT_EQ(sim.host.observer.close_reason, Error::ConnectionClosed);
 }
 
+TEST(SessionEngine, WindowsViewerDistinguishesUserDisconnectFromAClosedSocket) {
+    auto host = host_config();
+    auto viewer = viewer_config();
+    host.platform = protocol::Platform::MacOS;
+    viewer.platform = protocol::Platform::Windows;
+    Simulation sim(host, viewer);
+    sim.connect();
+    sim.run_for(seconds(1));
+    ASSERT_EQ(sim.viewer.engine.state(), SessionState::Streaming);
+    sim.host.engine.close(protocol::ByeReason::UserDisconnected, sim.network.now);
+    sim.run_for(milliseconds(50));
+    EXPECT_EQ(sim.viewer.engine.state(), SessionState::Closed);
+    EXPECT_FALSE(sim.viewer.observer.close_reason.has_value());
+}
+
 // --- Role swap -----------------------------------------------------------------------------------
 
 using osplay::session::RoleSwapAnswer;

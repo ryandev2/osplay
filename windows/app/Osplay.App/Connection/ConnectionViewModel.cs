@@ -1294,7 +1294,7 @@ public sealed partial class ConnectionViewModel : ObservableObject, IDisposable
         _viewedHost is { } host && !_endedByUser && Mode == ConnectionMode.Viewing && CanReconnectTo(host) &&
         (_resumesAfterClose || reason is CoreResult.PeerSleeping or CoreResult.TimedOut or CoreResult.Network ||
          (host.ExpectedPublicKey is not null &&
-          reason is (CoreResult.Ok or CoreResult.ConnectionClosed or CoreResult.PeerBusy)));
+          reason is (CoreResult.ConnectionClosed or CoreResult.PeerBusy)));
 
     private void RegisterSwapHotkey()
     {

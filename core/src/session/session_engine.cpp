@@ -439,7 +439,11 @@ void SessionEngine::handle_message(const ControlMessage& message, TimePoint now)
                        // A swap the two sides agreed on is an orderly end, not a lost connection;
                        // a peer going to sleep is expected back.
                        std::optional<Error> reason = Error::ConnectionClosed;
-                       if (m.reason == protocol::ByeReason::RoleSwap) {
+                       const bool viewer_was_disconnected =
+                           config_.role == protocol::Role::Viewer &&
+                           config_.platform == protocol::Platform::Windows &&
+                           m.reason == protocol::ByeReason::UserDisconnected;
+                       if (m.reason == protocol::ByeReason::RoleSwap || viewer_was_disconnected) {
                            reason.reset();
                        } else if (m.reason == protocol::ByeReason::Sleeping) {
                            reason = Error::PeerSleeping;
