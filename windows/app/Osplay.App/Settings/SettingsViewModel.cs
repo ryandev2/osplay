@@ -17,6 +17,15 @@ public sealed partial class SettingsViewModel : ObservableObject
         Connection = connection;
         Updates = updates;
         _startsWithWindows = StartupRegistration.IsEnabled;
+        if (!settings.StartupDefaultApplied)
+        {
+            _startsWithWindows = _startsWithWindows || StartupRegistration.SetEnabled(true);
+            settings.StartupDefaultApplied = _startsWithWindows;
+            if (!_startsWithWindows)
+            {
+                StartupError = Localization.Strings.SettingsStartupFailed;
+            }
+        }
     }
 
     public AppSettings Settings { get; }
@@ -40,6 +49,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (StartupRegistration.SetEnabled(value))
         {
+            Settings.StartupDefaultApplied = true;
             if (!value)
             {
                 Connection.CancelStartupReconnect();
@@ -66,7 +76,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void ClearStartupMac() => Settings.StartupMac = null;
+    private void ClearStartupMac()
+    {
+        Settings.SelectStartupMacAutomatically = false;
+        Settings.StartupMac = null;
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasHotkeyMessage))]

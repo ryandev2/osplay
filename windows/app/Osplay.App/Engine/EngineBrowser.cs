@@ -10,6 +10,7 @@ internal sealed class EngineBrowser(Dispatcher dispatcher, Action<DeviceInfo> fo
 {
     private GCHandle _self;
     private nint _browser;
+    private bool _disposed;
 
     public static async Task<(EngineResult Result, EngineBrowser? Browser)> StartAsync(
         Dispatcher dispatcher, Action<DeviceInfo> found, Action<string> lost)
@@ -29,6 +30,7 @@ internal sealed class EngineBrowser(Dispatcher dispatcher, Action<DeviceInfo> fo
 
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
         nint browser = _browser;
         _browser = 0;
         if (browser != 0)
@@ -75,7 +77,19 @@ internal sealed class EngineBrowser(Dispatcher dispatcher, Action<DeviceInfo> fo
         self.DispatchLost(text);
     }
 
-    private void DispatchFound(DeviceInfo info) => dispatcher.BeginInvoke(() => found(info));
+    private void DispatchFound(DeviceInfo info) => dispatcher.BeginInvoke(() =>
+    {
+        if (!_disposed)
+        {
+            found(info);
+        }
+    });
 
-    private void DispatchLost(string label) => dispatcher.BeginInvoke(() => lost(label));
+    private void DispatchLost(string label) => dispatcher.BeginInvoke(() =>
+    {
+        if (!_disposed)
+        {
+            lost(label);
+        }
+    });
 }
